@@ -14,12 +14,18 @@ import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.text.font.FontWeight
@@ -29,14 +35,22 @@ import androidx.compose.ui.unit.dp
 @Composable
 fun RestaurantSettingsScreen(
     settings: RestaurantSettings,
+    onBack: () -> Unit,
     onSettingsChange: (RestaurantSettings) -> Unit,
     modifier: Modifier = Modifier
 ) {
+    var showSavedDialog by remember { mutableStateOf(false) }
+
     Scaffold(
         modifier = modifier.fillMaxSize(),
         topBar = {
             TopAppBar(
                 title = { Text("Restaurant Settings", fontWeight = FontWeight.Bold) },
+                navigationIcon = {
+                    TextButton(onClick = onBack) {
+                        Text("Back")
+                    }
+                },
                 colors = TopAppBarDefaults.topAppBarColors(
                     containerColor = MaterialTheme.colorScheme.surface,
                     titleContentColor = MaterialTheme.colorScheme.onSurface
@@ -97,13 +111,31 @@ fun RestaurantSettingsScreen(
                             modifier = Modifier.fillMaxWidth(),
                             label = { Text("About app") }
                         )
-                        Button(onClick = {}, modifier = Modifier.fillMaxWidth()) {
+                        Text(
+                            text = "Changes save automatically as you type.",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        Button(onClick = { showSavedDialog = true }, modifier = Modifier.fillMaxWidth()) {
                             Text("Save Settings")
                         }
                     }
                 }
             }
         }
+    }
+
+    if (showSavedDialog) {
+        AlertDialog(
+            onDismissRequest = { showSavedDialog = false },
+            title = { Text("Settings Saved") },
+            text = { Text("All settings are already synced locally with offline persistence.") },
+            confirmButton = {
+                TextButton(onClick = { showSavedDialog = false }) {
+                    Text("OK")
+                }
+            }
+        )
     }
 }
 

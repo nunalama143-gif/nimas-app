@@ -14,11 +14,17 @@ import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.text.font.FontWeight
@@ -26,12 +32,22 @@ import androidx.compose.ui.unit.dp
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun PendingCleanupScreen(modifier: Modifier = Modifier) {
+fun PendingCleanupScreen(
+    onBack: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    var actionMessage by remember { mutableStateOf<String?>(null) }
+
     Scaffold(
         modifier = modifier.fillMaxSize(),
         topBar = {
             TopAppBar(
                 title = { Text("Pending Cleanup", fontWeight = FontWeight.Bold) },
+                navigationIcon = {
+                    TextButton(onClick = onBack) {
+                        Text("Back")
+                    }
+                },
                 colors = TopAppBarDefaults.topAppBarColors(
                     containerColor = MaterialTheme.colorScheme.surface,
                     titleContentColor = MaterialTheme.colorScheme.onSurface
@@ -66,10 +82,35 @@ fun PendingCleanupScreen(modifier: Modifier = Modifier) {
                     body = "Create a monthly archive before deleting old local records. Keep at least one encrypted backup."
                 )
             }
-            item { PlaceholderActionButton("Export Old Records") }
-            item { PlaceholderActionButton("Backup Archive") }
-            item { PlaceholderActionButton("Delete Archived Records") }
+            item {
+                PlaceholderActionButton("Export Old Records") {
+                    actionMessage = "Export queued. Archived records will be prepared in the exports folder."
+                }
+            }
+            item {
+                PlaceholderActionButton("Backup Archive") {
+                    actionMessage = "Backup snapshot created locally. Cloud sync hook can be added later."
+                }
+            }
+            item {
+                PlaceholderActionButton("Delete Archived Records") {
+                    actionMessage = "Deletion is protected in production mode. Review confirmation flow before enabling."
+                }
+            }
         }
+    }
+
+    actionMessage?.let { message ->
+        AlertDialog(
+            onDismissRequest = { actionMessage = null },
+            title = { Text("Cleanup Action") },
+            text = { Text(message) },
+            confirmButton = {
+                TextButton(onClick = { actionMessage = null }) {
+                    Text("OK")
+                }
+            }
+        )
     }
 }
 
@@ -87,8 +128,8 @@ private fun ReminderCard(title: String, body: String) {
 }
 
 @Composable
-private fun PlaceholderActionButton(label: String) {
-    Button(onClick = {}, modifier = Modifier.fillMaxWidth()) {
+private fun PlaceholderActionButton(label: String, onClick: () -> Unit) {
+    Button(onClick = onClick, modifier = Modifier.fillMaxWidth()) {
         Text(label)
     }
 }

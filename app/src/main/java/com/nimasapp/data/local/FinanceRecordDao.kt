@@ -1,9 +1,11 @@
 package com.nimasapp.data.local
 
 import androidx.room.Dao
+import androidx.room.Delete
 import androidx.room.Insert
 import androidx.room.OnConflictStrategy
 import androidx.room.Query
+import androidx.room.Update
 import kotlinx.coroutines.flow.Flow
 
 @Dao
@@ -13,6 +15,15 @@ interface FinanceRecordDao {
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insert(record: FinanceRecordEntity)
+
+    @Update
+    suspend fun update(record: FinanceRecordEntity)
+
+    @Delete
+    suspend fun delete(record: FinanceRecordEntity)
+
+    @Query("DELETE FROM finance_records WHERE id = :id")
+    suspend fun deleteById(id: Long)
 
     @Query("SELECT COUNT(*) FROM finance_records")
     suspend fun count(): Int

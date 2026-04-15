@@ -1,0 +1,414 @@
+package com.nimasapp.ui.navigation
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.TopAppBarDefaults
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.Dialog
+import java.time.LocalDateTime
+import java.time.format.DateTimeFormatter
+
+private val ExpenseTimeFormatter: DateTimeFormatter = DateTimeFormatter.ofPattern("MMM d, yyyy  h:mm a")
+private val ExpenseCategories = listOf("All", "Kitchen Supplies", "Utilities", "Packaging", "Maintenance", "Cleaning", "Transport")
+
+private data class ExpenseDraft(
+    val id: Long = 0L,
+    val amount: String = "",
+    val title: String = "",
+    val category: String = "Kitchen Supplies",
+    val paymentMethod: PaymentMethod = PaymentMethod.Cash
+)
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun ExpensesScreen(
+    records: List<FinanceRecord>,
+    onBack: () -> Unit,
+    onSaveExpense: (FinanceRecord) -> Unit,
+    onDeleteExpense: (Long) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val expenses = records.filter { it.kind == RecordKind.Expense }
+    var query by remember { mutableStateOf("") }
+    var selectedCategory by remember { mutableStateOf("All") }
+    var editing by remember { mutableStateOf<ExpenseDraft?>(null) }
+    var deleteCandidate by remember { mutableStateOf<FinanceRecord?>(null) }
+
+    val filtered = expenses.filter { expense ->
+        val queryMatches = query.isBlank() || listOf(
+            expense.title,
+            expense.category,
+            expense.amount,
+            expense.paymentMethod?.name.orEmpty()
+        ).any { it.contains(query.trim(), ignoreCase = true) }
+        val categoryMatches = selectedCategory == "All" || expense.category.equals(selectedCategory, ignoreCase = true)
+        queryMatches && categoryMatches
+    }
+
+    val cashTotal = filtered.filter { it.paymentMethod == PaymentMethod.Cash }.sumOf { it.numericAmount() }
+    val cardTotal = filtered.filter { it.paymentMethod == PaymentMethod.Card }.sumOf { it.numericAmount() }
+    val allCategories = (ExpenseCategories + expenses.map { it.category }).distinct()
+
+    Scaffold(
+        modifier = modifier.fillMaxSize(),
+        topBar = {
+            TopAppBar(
+                title = { Text("Expenses", fontWeight = FontWeight.Bold) },
+                navigationIcon = {
+                    TextButton(onClick = onBack) {
+                        Text("Back")
+                    }
+                },
+                actions = {
+                    TextButton(onClick = { editing = ExpenseDraft() }) {
+                        Text("Add Expense")
+                    }
+                },
+                colors = TopAppBarDefaults.topAppBarColors(
+                    containerColor = MaterialTheme.colorScheme.surface,
+                    titleContentColor = MaterialTheme.colorScheme.onSurface
+                )
+            )
+        }
+    ) { innerPadding ->
+        LazyColumn(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(
+                    Brush.verticalGradient(
+                        colors = listOf(
+                            MaterialTheme.colorScheme.background,
+                            MaterialTheme.colorScheme.surfaceVariant
+                        )
+                    )
+                )
+                .padding(innerPadding),
+            contentPadding = PaddingValues(20.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp)
+        ) {
+            item {
+                HeaderCard(
+                    title = "Expense Control",
+                    body = "Track outgoing cash and card spending with editable categories and fast filters."
+                )
+            }
+            item {
+                OutlinedTextField(
+                    value = query,
+                    onValueChange = { query = it },
+                    singleLine = true,
+                    label = { Text("Search expenses") },
+                    modifier = Modifier.fillMaxWidth()
+                )
+            }
+            item {
+                LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    items(allCategories) { category ->
+                        SelectionPill(
+                            label = category,
+                            selected = selectedCategory == category,
+                            onClick = { selectedCategory = category }
+                        )
+                    }
+                }
+            }
+            item {
+                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    TotalsCard("Cash Expenses", cashTotal.asCurrency(), Modifier.weight(1f))
+                    TotalsCard("Card Expenses", cardTotal.asCurrency(), Modifier.weight(1f))
+                }
+            }
+            if (filtered.isEmpty()) {
+                item {
+                    EmptyStateCard(
+                        title = "No expenses found",
+                        body = "Add your first expense or switch categories to review saved costs.",
+                        buttonLabel = "Add Expense",
+                        onClick = { editing = ExpenseDraft() }
+                    )
+                }
+            } else {
+                items(filtered, key = { it.id }) { expense ->
+                    ExpenseCard(
+                        expense = expense,
+                        onEdit = {
+                            editing = ExpenseDraft(
+                                id = expense.id,
+                                amount = expense.numericAmount().toString(),
+                                title = expense.title,
+                                category = expense.category,
+                                paymentMethod = expense.paymentMethod ?: PaymentMethod.Cash
+                            )
+                        },
+                        onDelete = { deleteCandidate = expense }
+                    )
+                }
+            }
+        }
+    }
+
+    editing?.let { draft ->
+        ExpenseEditorDialog(
+            draft = draft,
+            categories = allCategories.filter { it != "All" },
+            onDismiss = { editing = null },
+            onSave = { updated ->
+                val amountText = updated.amount.trim()
+                if (amountText.isNotBlank()) {
+                    onSaveExpense(
+                        FinanceRecord(
+                            id = updated.id,
+                            kind = RecordKind.Expense,
+                            paymentMethod = updated.paymentMethod,
+                            amount = if (amountText.startsWith("$")) amountText else "$${amountText}",
+                            title = updated.title.ifBlank { "Expense" },
+                            category = updated.category.ifBlank { "Kitchen Supplies" },
+                            createdAt = if (updated.id == 0L) LocalDateTime.now() else records.firstOrNull { it.id == updated.id }?.createdAt
+                                ?: LocalDateTime.now(),
+                            receiptPhotoPath = records.firstOrNull { it.id == updated.id }?.receiptPhotoPath
+                        )
+                    )
+                    editing = null
+                }
+            }
+        )
+    }
+
+    deleteCandidate?.let { expense ->
+        AlertDialog(
+            onDismissRequest = { deleteCandidate = null },
+            title = { Text("Delete Expense") },
+            text = { Text("Remove ${expense.title} from saved expenses? This cannot be undone.") },
+            confirmButton = {
+                Button(onClick = {
+                    onDeleteExpense(expense.id)
+                    deleteCandidate = null
+                }) {
+                    Text("Delete")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { deleteCandidate = null }) {
+                    Text("Cancel")
+                }
+            }
+        )
+    }
+}
+
+@Composable
+private fun ExpenseCard(expense: FinanceRecord, onEdit: () -> Unit, onDelete: () -> Unit) {
+    Card(
+        shape = RoundedCornerShape(20.dp),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerHigh)
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(18.dp),
+            horizontalArrangement = Arrangement.spacedBy(16.dp)
+        ) {
+            Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                Text(expense.title, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+                Text(
+                    text = "${expense.paymentMethod?.name ?: "Manual"} • ${expense.category}",
+                    style = MaterialTheme.typography.bodyLarge,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Text(
+                    text = expense.createdAt.format(ExpenseTimeFormatter),
+                    style = MaterialTheme.typography.labelLarge,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(
+                    text = expense.amount,
+                    style = MaterialTheme.typography.headlineSmall,
+                    color = MaterialTheme.colorScheme.primary,
+                    fontWeight = FontWeight.ExtraBold
+                )
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    TextButton(onClick = onEdit) { Text("Edit") }
+                    TextButton(onClick = onDelete) { Text("Delete") }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ExpenseEditorDialog(
+    draft: ExpenseDraft,
+    categories: List<String>,
+    onDismiss: () -> Unit,
+    onSave: (ExpenseDraft) -> Unit
+) {
+    var amount by remember(draft) { mutableStateOf(draft.amount) }
+    var title by remember(draft) { mutableStateOf(draft.title) }
+    var category by remember(draft) { mutableStateOf(draft.category) }
+    var paymentMethod by remember(draft) { mutableStateOf(draft.paymentMethod) }
+    var errorText by remember(draft) { mutableStateOf<String?>(null) }
+
+    Dialog(onDismissRequest = onDismiss) {
+        Card(
+            shape = RoundedCornerShape(26.dp),
+            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
+        ) {
+            Column(modifier = Modifier.padding(22.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Text(if (draft.id == 0L) "Add Expense" else "Edit Expense", style = MaterialTheme.typography.headlineMedium)
+                OutlinedTextField(
+                    value = amount,
+                    onValueChange = {
+                        amount = it.filter { ch -> ch.isDigit() || ch == '.' }
+                        errorText = null
+                    },
+                    label = { Text("Amount") },
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                OutlinedTextField(value = title, onValueChange = { title = it }, label = { Text("Title") }, modifier = Modifier.fillMaxWidth())
+                OutlinedTextField(value = category, onValueChange = { category = it }, label = { Text("Category") }, modifier = Modifier.fillMaxWidth())
+
+                Text("Payment", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    SelectionPill("Cash", paymentMethod == PaymentMethod.Cash) { paymentMethod = PaymentMethod.Cash }
+                    SelectionPill("Card", paymentMethod == PaymentMethod.Card) { paymentMethod = PaymentMethod.Card }
+                }
+
+                Text("Suggested Categories", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    items(categories) { suggestion ->
+                        SelectionPill(
+                            label = suggestion,
+                            selected = category.equals(suggestion, ignoreCase = true),
+                            onClick = { category = suggestion }
+                        )
+                    }
+                }
+
+                errorText?.let {
+                    Text(text = it, color = MaterialTheme.colorScheme.error)
+                }
+                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    TextButton(onClick = onDismiss, modifier = Modifier.weight(1f)) { Text("Cancel") }
+                    Button(
+                        onClick = {
+                            if (amount.isBlank()) {
+                                errorText = "Amount is required."
+                            } else {
+                                onSave(draft.copy(amount = amount, title = title, category = category, paymentMethod = paymentMethod))
+                            }
+                        },
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Text("Save")
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun HeaderCard(title: String, body: String) {
+    Card(
+        shape = RoundedCornerShape(22.dp),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerHigh)
+    ) {
+        Column(modifier = Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text(title, style = MaterialTheme.typography.headlineSmall, color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.ExtraBold)
+            Text(body, style = MaterialTheme.typography.bodyLarge)
+        }
+    }
+}
+
+@Composable
+private fun EmptyStateCard(title: String, body: String, buttonLabel: String, onClick: () -> Unit) {
+    Card(
+        shape = RoundedCornerShape(22.dp),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerHigh)
+    ) {
+        Column(modifier = Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Text(title, style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
+            Text(body, style = MaterialTheme.typography.bodyLarge)
+            Button(
+                onClick = onClick,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(54.dp)
+            ) {
+                Text(buttonLabel)
+            }
+        }
+    }
+}
+
+@Composable
+private fun TotalsCard(title: String, value: String, modifier: Modifier = Modifier) {
+    Card(
+        modifier = modifier.height(96.dp),
+        shape = RoundedCornerShape(18.dp),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerHigh)
+    ) {
+        Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Text(title, style = MaterialTheme.typography.labelLarge)
+            Text(value, style = MaterialTheme.typography.titleLarge, color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.Bold)
+        }
+    }
+}
+
+@Composable
+private fun SelectionPill(label: String, selected: Boolean, onClick: () -> Unit) {
+    Card(
+        modifier = Modifier.clickable(onClick = onClick),
+        shape = RoundedCornerShape(16.dp),
+        colors = CardDefaults.cardColors(
+            containerColor = if (selected) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceContainerHigh
+        )
+    ) {
+        Text(
+            text = label,
+            modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+            color = if (selected) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurface,
+            fontWeight = FontWeight.SemiBold
+        )
+    }
+}

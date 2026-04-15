@@ -3,6 +3,7 @@ package com.nimasapp.ui.navigation
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -13,6 +14,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -48,6 +50,7 @@ import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import com.nimasapp.R
 import com.nimasapp.ui.components.PremiumAssetImage
+import java.time.LocalDate
 import java.time.LocalDateTime
 import java.time.format.DateTimeFormatter
 
@@ -74,14 +77,22 @@ private fun defaultCategory(mode: EntryLauncherMode, paymentMethod: PaymentMetho
 }
 
 private val EntryTimeFormatter: DateTimeFormatter = DateTimeFormatter.ofPattern("MMM d, yyyy  h:mm a")
+private val DashboardDateFormatter: DateTimeFormatter = DateTimeFormatter.ofPattern("EEEE, MMM d, yyyy")
+private val BronzeDark = Color(0xFF2B1810)
+private val BronzeMid = Color(0xFF4A2A1B)
+private val BronzeLight = Color(0xFF6B3C24)
+private val BronzeGold = Color(0xFFF0C06A)
+private val BronzeBorder = Color(0xFF9A6230)
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun DashboardScreen(
     summary: FinanceSummary,
     settings: RestaurantSettings,
+    onLogout: () -> Unit,
     onOpenRecords: () -> Unit,
     onOpenPendingCleanup: () -> Unit,
+    onOpenExpenses: () -> Unit,
     onOpenReports: () -> Unit,
     onOpenSettings: () -> Unit,
     onSaveRecord: (FinanceRecord) -> Unit,
@@ -93,6 +104,7 @@ fun DashboardScreen(
     var paymentSelectorMode by remember { mutableStateOf<EntryLauncherMode?>(null) }
     var activeDraft by remember { mutableStateOf<EntryDraft?>(null) }
     var formError by remember { mutableStateOf<String?>(null) }
+    val welcomeDate = LocalDate.now().format(DashboardDateFormatter)
     val receiptPicker = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
         val currentDraft = activeDraft
         if (uri != null && currentDraft != null) {
@@ -107,31 +119,16 @@ fun DashboardScreen(
         }
     }
 
-    Scaffold(
-        modifier = modifier.fillMaxSize(),
-        topBar = {
-            TopAppBar(
-                title = {
-                    Text(
-                        text = "Restaurant Dashboard",
-                        fontWeight = FontWeight.Bold
-                    )
-                },
-                colors = TopAppBarDefaults.topAppBarColors(
-                    containerColor = MaterialTheme.colorScheme.surface,
-                    titleContentColor = MaterialTheme.colorScheme.onSurface
-                )
-            )
-        }
-    ) { innerPadding ->
+    Scaffold(modifier = modifier.fillMaxSize()) { innerPadding ->
         LazyColumn(
             modifier = Modifier
                 .fillMaxSize()
                 .background(
                     Brush.verticalGradient(
                         listOf(
-                            MaterialTheme.colorScheme.background,
-                            MaterialTheme.colorScheme.surfaceVariant
+                            BronzeDark,
+                            BronzeMid,
+                            BronzeDark
                         )
                     )
                 )
@@ -140,32 +137,54 @@ fun DashboardScreen(
             verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
             item {
+                DashboardHeaderRow(
+                    welcomeDate = welcomeDate,
+                    onLogout = onLogout
+                )
+            }
+            item {
                 DashboardHeroSection(
                     profit = summary.monthProfit.asCurrency(),
-                    sales = summary.totalSales.asCurrency(),
-                    expenses = summary.totalExpenses.asCurrency(),
+                    todaySales = summary.todaySales.asCurrency(),
+                    todayExpenses = summary.todayExpenses.asCurrency(),
                     recordCount = summary.monthRecordCount.toString(),
                     onOpenRecords = onOpenRecords,
                     onOpenProfit = { showProfitDialog = true }
                 )
             }
             item {
-                DashboardActionButton("Sales Record", onClick = { showSalesDialog = true })
+                ActionTileRow(
+                    leftTitle = "Sales Records",
+                    leftBody = "View and manage all sales transactions.",
+                    leftBadge = "SR",
+                    leftClick = { showSalesDialog = true },
+                    centerTitle = "Enter Expenses",
+                    centerBody = "Quickly record and track expenses.",
+                    centerBadge = "EX",
+                    centerClick = onOpenExpenses,
+                    rightTitle = "Pending Cleanup",
+                    rightBody = "Review and clean up old records.",
+                    rightBadge = "PC",
+                    rightClick = onOpenPendingCleanup
+                )
             }
             item {
-                DashboardActionButton("Enter Expenses", onClick = { paymentSelectorMode = EntryLauncherMode.Expense })
-            }
-            item {
-                DashboardActionButton("Pending Cleanup", onClick = onOpenPendingCleanup)
-            }
-            item {
-                DashboardActionButton("Reports", onClick = onOpenReports)
-            }
-            item {
-                DashboardActionButton("Restaurant Settings", onClick = onOpenSettings)
-            }
-            item {
-                Spacer(modifier = Modifier.height(14.dp))
+                ActionTileRow(
+                    leftTitle = "Inventory",
+                    leftBody = "Manage and track inventory.",
+                    leftBadge = "IV",
+                    leftClick = onOpenRecords,
+                    centerTitle = "Reports",
+                    centerBody = "View and export detailed reports.",
+                    centerBadge = "RP",
+                    centerClick = onOpenReports,
+                    rightTitle = "Restaurant Settings",
+                    rightBody = "Configure restaurant preferences.",
+                    rightBadge = "ST",
+                    rightClick = onOpenSettings,
+                    showLogoutStrip = true,
+                    onLogout = onLogout
+                )
             }
         }
     }
@@ -269,69 +288,138 @@ fun DashboardScreen(
 }
 
 @Composable
+private fun DashboardHeaderRow(
+    welcomeDate: String,
+    onLogout: () -> Unit
+) {
+    Card(
+        shape = RoundedCornerShape(16.dp),
+        colors = CardDefaults.cardColors(containerColor = BronzeMid),
+        modifier = Modifier
+            .fillMaxWidth()
+            .border(1.dp, BronzeBorder, RoundedCornerShape(16.dp))
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 14.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            HeaderIconButton("≡") {}
+            Column(modifier = Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally) {
+                Text(
+                    text = "Welcome back, Nima!",
+                    color = BronzeGold,
+                    style = MaterialTheme.typography.headlineSmall,
+                    fontWeight = FontWeight.ExtraBold
+                )
+                Text(
+                    text = welcomeDate,
+                    color = Color(0xFFE7D0A5),
+                    style = MaterialTheme.typography.bodyMedium
+                )
+            }
+            HeaderIconButton("⌕") {}
+            HeaderIconButton("⚙") {}
+            TextButton(onClick = onLogout) {
+                Text("Logout", color = BronzeGold, fontWeight = FontWeight.Bold)
+            }
+        }
+    }
+}
+
+@Composable
+private fun HeaderIconButton(label: String, onClick: () -> Unit) {
+    Card(
+        modifier = Modifier
+            .size(38.dp)
+            .clickable(onClick = onClick),
+        shape = RoundedCornerShape(10.dp),
+        colors = CardDefaults.cardColors(containerColor = BronzeDark)
+    ) {
+        Box(contentAlignment = Alignment.Center, modifier = Modifier.fillMaxSize()) {
+            Text(text = label, color = BronzeGold, fontWeight = FontWeight.Bold)
+        }
+    }
+}
+
+@Composable
 private fun DashboardHeroSection(
     profit: String,
-    sales: String,
-    expenses: String,
+    todaySales: String,
+    todayExpenses: String,
     recordCount: String,
     onOpenRecords: () -> Unit,
     onOpenProfit: () -> Unit
 ) {
     Row(
         modifier = Modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.spacedBy(12.dp)
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+        verticalAlignment = Alignment.CenterVertically
     ) {
-        PremiumAssetImage(
-            resId = R.drawable.dashboard_owner_nima,
-            contentDescription = "Dashboard owner visual",
+        Card(
             modifier = Modifier
                 .weight(1f)
-                .height(220.dp),
-            contentScale = ContentScale.Crop,
-            cornerRadiusDp = 22
-        )
+                .height(290.dp),
+            shape = RoundedCornerShape(18.dp),
+            colors = CardDefaults.cardColors(containerColor = BronzeMid)
+        ) {
+            PremiumAssetImage(
+                resId = R.drawable.dashboard_owner_nima,
+                contentDescription = "Dashboard owner visual",
+                modifier = Modifier
+                    .fillMaxSize()
+                    .border(1.dp, BronzeBorder, RoundedCornerShape(18.dp)),
+                contentScale = ContentScale.Crop,
+                cornerRadiusDp = 18
+            )
+        }
 
         Card(
             modifier = Modifier
                 .weight(1.45f)
                 .clickable(onClick = onOpenProfit),
-            shape = RoundedCornerShape(26.dp),
+            shape = RoundedCornerShape(18.dp),
             colors = CardDefaults.cardColors(
-                containerColor = Color.Transparent
-            )
+                containerColor = BronzeMid
+            ),
+            elevation = CardDefaults.cardElevation(defaultElevation = 8.dp)
         ) {
             Box(
                 modifier = Modifier
-                    .clip(RoundedCornerShape(26.dp))
+                    .clip(RoundedCornerShape(18.dp))
                     .background(
-                        Brush.horizontalGradient(
+                        Brush.verticalGradient(
                             listOf(
-                                MaterialTheme.colorScheme.primaryContainer,
-                                MaterialTheme.colorScheme.primary
+                                BronzeLight,
+                                BronzeMid,
+                                BronzeDark
                             )
                         )
                     )
                     .fillMaxWidth()
-                    .padding(22.dp)
+                    .border(1.dp, BronzeBorder, RoundedCornerShape(18.dp))
+                    .padding(18.dp)
             ) {
                 Column {
                     Text(
                         text = "This Month Profit",
-                        style = MaterialTheme.typography.headlineMedium,
-                        color = MaterialTheme.colorScheme.onPrimaryContainer,
+                        style = MaterialTheme.typography.headlineLarge,
+                        color = Color(0xFFFFE3B0),
                         fontWeight = FontWeight.ExtraBold
                     )
                     Spacer(modifier = Modifier.height(6.dp))
                     Text(
                         text = profit,
                         style = MaterialTheme.typography.displaySmall,
-                        color = MaterialTheme.colorScheme.onPrimary,
+                        color = BronzeGold,
                         fontWeight = FontWeight.Black
                     )
                     Spacer(modifier = Modifier.height(8.dp))
                     Text(
                         text = "Tap to view detailed breakdown",
-                        color = MaterialTheme.colorScheme.onPrimaryContainer
+                        color = Color(0xFFE2C89C)
                     )
                     Spacer(modifier = Modifier.height(10.dp))
                     Row(
@@ -340,12 +428,12 @@ private fun DashboardHeroSection(
                     ) {
                         SummaryMiniCard(
                             title = "January Sales",
-                            value = sales,
+                            value = todaySales,
                             modifier = Modifier.weight(1f)
                         )
                         SummaryMiniCard(
                             title = "January Expenses",
-                            value = expenses,
+                            value = todayExpenses,
                             modifier = Modifier.weight(1f)
                         )
                         SummaryMiniCard(
@@ -371,17 +459,22 @@ private fun SummaryMiniCard(
     Card(
         modifier = modifier.then(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier),
         colors = CardDefaults.cardColors(
-            containerColor = MaterialTheme.colorScheme.surfaceContainerHigh
+            containerColor = Color(0xFF3A2217)
         ),
-        shape = RoundedCornerShape(18.dp)
+        shape = RoundedCornerShape(14.dp)
     ) {
-        Column(modifier = Modifier.padding(14.dp)) {
-            Text(text = title, style = MaterialTheme.typography.labelLarge)
+        Column(
+            modifier = Modifier
+                .padding(12.dp)
+                .border(1.dp, Color(0xFF6B3F26), RoundedCornerShape(10.dp))
+                .padding(8.dp)
+        ) {
+            Text(text = title, style = MaterialTheme.typography.labelLarge, color = Color(0xFFE6CAA2))
             Spacer(modifier = Modifier.height(6.dp))
             Text(
                 text = value,
                 style = MaterialTheme.typography.titleLarge,
-                color = MaterialTheme.colorScheme.primary,
+                color = BronzeGold,
                 fontWeight = FontWeight.Bold
             )
         }
@@ -389,19 +482,94 @@ private fun SummaryMiniCard(
 }
 
 @Composable
-private fun DashboardActionButton(label: String, onClick: () -> Unit = {}) {
-    Button(
-        onClick = onClick,
-        modifier = Modifier
-            .fillMaxWidth()
-            .height(68.dp),
-        shape = RoundedCornerShape(18.dp)
+private fun ActionTileRow(
+    leftTitle: String,
+    leftBody: String,
+    leftBadge: String,
+    leftClick: () -> Unit,
+    centerTitle: String,
+    centerBody: String,
+    centerBadge: String,
+    centerClick: () -> Unit,
+    rightTitle: String,
+    rightBody: String,
+    rightBadge: String,
+    rightClick: () -> Unit,
+    showLogoutStrip: Boolean = false,
+    onLogout: () -> Unit = {}
+) {
+    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+        ActionTile(leftTitle, leftBody, leftBadge, Modifier.weight(1f), leftClick)
+        ActionTile(centerTitle, centerBody, centerBadge, Modifier.weight(1f), centerClick)
+        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            ActionTile(rightTitle, rightBody, rightBadge, Modifier.fillMaxWidth(), rightClick)
+            if (showLogoutStrip) {
+                Card(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable(onClick = onLogout),
+                    shape = RoundedCornerShape(14.dp),
+                    colors = CardDefaults.cardColors(containerColor = Color(0xFF3A2217))
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.Center
+                    ) {
+                        Text("Logout", color = Color(0xFFFF7A5C), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.ExtraBold)
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ActionTile(
+    title: String,
+    body: String,
+    badge: String,
+    modifier: Modifier = Modifier,
+    onClick: () -> Unit
+) {
+    Card(
+        modifier = modifier
+            .height(132.dp)
+            .clickable(onClick = onClick),
+        shape = RoundedCornerShape(14.dp),
+        colors = CardDefaults.cardColors(containerColor = Color(0xFF3A2217))
     ) {
-        Text(
-            text = label,
-            style = MaterialTheme.typography.titleLarge,
-            fontWeight = FontWeight.SemiBold
-        )
+        Row(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(14.dp),
+            verticalAlignment = Alignment.Top,
+            horizontalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Card(
+                shape = RoundedCornerShape(12.dp),
+                colors = CardDefaults.cardColors(containerColor = Color(0xFF5D351F))
+            ) {
+                Box(modifier = Modifier.size(42.dp), contentAlignment = Alignment.Center) {
+                    Text(text = badge, color = BronzeGold, fontWeight = FontWeight.ExtraBold)
+                }
+            }
+            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Text(
+                    text = title,
+                    style = MaterialTheme.typography.headlineSmall,
+                    color = Color(0xFFFFE3B0),
+                    fontWeight = FontWeight.ExtraBold
+                )
+                Text(
+                    text = body,
+                    style = MaterialTheme.typography.bodyLarge,
+                    color = Color(0xFFE2C89C)
+                )
+            }
+        }
     }
 }
 

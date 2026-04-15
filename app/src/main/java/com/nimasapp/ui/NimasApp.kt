@@ -30,6 +30,8 @@ import com.nimasapp.ui.navigation.SettingsRoute
 import com.nimasapp.ui.navigation.calculateFinanceSummary
 import com.nimasapp.ui.navigation.DashboardRoute
 import com.nimasapp.ui.navigation.DashboardScreen
+import com.nimasapp.ui.navigation.ExpensesRoute
+import com.nimasapp.ui.navigation.ExpensesScreen
 import com.nimasapp.ui.navigation.FinanceRecord
 import com.nimasapp.ui.navigation.LoginRoute
 import com.nimasapp.ui.navigation.LoginScreen
@@ -56,6 +58,13 @@ fun NimasApp(windowSizeClass: WindowSizeClass) {
 
     LaunchedEffect(Unit) {
         repository.seedIfEmpty()
+    }
+
+    val goToLogin: () -> Unit = {
+        navController.navigate(LoginRoute) {
+            popUpTo(navController.graph.startDestinationId) { inclusive = true }
+            launchSingleTop = true
+        }
     }
 
     NimasAppTheme {
@@ -97,11 +106,15 @@ fun NimasApp(windowSizeClass: WindowSizeClass) {
                             modifier = Modifier.fillMaxSize(),
                             summary = financeSummary,
                             settings = settings,
+                            onLogout = goToLogin,
                             onOpenRecords = {
                                 navController.navigate(RecordsRoute)
                             },
                             onOpenPendingCleanup = {
                                 navController.navigate(PendingCleanupRoute)
+                            },
+                            onOpenExpenses = {
+                                navController.navigate(ExpensesRoute)
                             },
                             onOpenReports = {
                                 navController.navigate(ReportsRoute)
@@ -111,33 +124,83 @@ fun NimasApp(windowSizeClass: WindowSizeClass) {
                             },
                             onSaveRecord = { record ->
                                 coroutineScope.launch {
-                                    repository.insertRecord(record)
+                                    if (record.id > 0L) repository.updateRecord(record) else repository.insertRecord(record)
                                 }
                             }
                         )
                     }
                     composable(AdminDashboardRoute) {
-                        AdminDashboardScreen(modifier = Modifier.fillMaxSize())
+                        AdminDashboardScreen(
+                            summary = financeSummary,
+                            totalRecords = records.size,
+                            onOpenRecords = {
+                                navController.navigate(RecordsRoute)
+                            },
+                            onOpenReports = {
+                                navController.navigate(ReportsRoute)
+                            },
+                            onOpenCleanup = {
+                                navController.navigate(PendingCleanupRoute)
+                            },
+                            onOpenSettings = {
+                                navController.navigate(SettingsRoute)
+                            },
+                            onLogout = goToLogin,
+                            modifier = Modifier.fillMaxSize()
+                        )
                     }
                     composable(RecordsRoute) {
                         RecordsScreen(
                             records = records,
+                            onBack = { navController.popBackStack() },
+                            onSaveRecord = { record ->
+                                coroutineScope.launch {
+                                    if (record.id > 0L) repository.updateRecord(record) else repository.insertRecord(record)
+                                }
+                            },
+                            onDeleteRecord = { id ->
+                                coroutineScope.launch {
+                                    repository.deleteRecord(id)
+                                }
+                            },
                             modifier = Modifier.fillMaxSize()
                         )
                     }
                     composable(PendingCleanupRoute) {
-                        PendingCleanupScreen(modifier = Modifier.fillMaxSize())
+                        PendingCleanupScreen(
+                            onBack = { navController.popBackStack() },
+                            modifier = Modifier.fillMaxSize()
+                        )
+                    }
+                    composable(ExpensesRoute) {
+                        ExpensesScreen(
+                            records = records,
+                            onBack = { navController.popBackStack() },
+                            onSaveExpense = { expense ->
+                                coroutineScope.launch {
+                                    if (expense.id > 0L) repository.updateRecord(expense) else repository.insertRecord(expense)
+                                }
+                            },
+                            onDeleteExpense = { id ->
+                                coroutineScope.launch {
+                                    repository.deleteRecord(id)
+                                }
+                            },
+                            modifier = Modifier.fillMaxSize()
+                        )
                     }
                     composable(ReportsRoute) {
                         ReportsScreen(
                             summary = financeSummary,
                             records = records,
+                            onBack = { navController.popBackStack() },
                             modifier = Modifier.fillMaxSize()
                         )
                     }
                     composable(SettingsRoute) {
                         RestaurantSettingsScreen(
                             settings = settings,
+                            onBack = { navController.popBackStack() },
                             onSettingsChange = { updatedSettings ->
                                 coroutineScope.launch {
                                     repository.saveSettings(updatedSettings)

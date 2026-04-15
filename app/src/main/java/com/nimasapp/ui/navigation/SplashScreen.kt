@@ -10,7 +10,6 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -65,9 +64,9 @@ fun SplashScreen(onFinished: () -> Unit) {
                 resId = R.drawable.splash_nima,
                 contentDescription = "Nima splash artwork",
                 modifier = Modifier
-                    .size(320.dp)
-                    .fillMaxWidth(),
-                contentScale = ContentScale.Crop,
+                    .fillMaxWidth(0.78f)
+                    .height(340.dp),
+                contentScale = ContentScale.Fit,
                 cornerRadiusDp = 30
             )
             Spacer(modifier = Modifier.height(18.dp))

@@ -1,8 +1,11 @@
 package com.nimasapp.ui.navigation
 
 import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -36,8 +39,12 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
@@ -45,21 +52,30 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import com.nimasapp.R
 import com.nimasapp.ui.components.PremiumAssetImage
+import kotlinx.coroutines.delay
 
-private const val AdminPin = "12345"
-private const val AdminSecondPassword = "9090"
-
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun LoginScreen(
     userPin: String,
     onUserLoginSuccess: () -> Unit,
     onAdminLoginSuccess: () -> Unit
 ) {
+    val context = LocalContext.current
     var enteredPin by remember { mutableStateOf("") }
     var showAdminVerificationPopup by remember { mutableStateOf(false) }
     var showWrongAdminPopup by remember { mutableStateOf(false) }
-    var adminSecondPassword by remember { mutableStateOf("") }
+    var adminVerifyEntry by remember { mutableStateOf("") }
     var errorText by remember { mutableStateOf<String?>(null) }
+    var heroPulse by remember { mutableStateOf(false) }
+    val heroScale by animateFloatAsState(targetValue = if (heroPulse) 1.03f else 1f, label = "heroPulse")
+
+    LaunchedEffect(heroPulse) {
+        if (heroPulse) {
+            delay(150)
+            heroPulse = false
+        }
+    }
 
     Surface(modifier = Modifier.fillMaxSize()) {
         Box(
@@ -80,15 +96,68 @@ fun LoginScreen(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(28.dp)
             ) {
-                PremiumAssetImage(
-                    resId = R.drawable.login_keypad_nima,
-                    contentDescription = "Login keypad artwork",
+                Card(
                     modifier = Modifier
                         .weight(1f)
-                        .height(620.dp),
-                    contentScale = ContentScale.Crop,
-                    cornerRadiusDp = 28
-                )
+                        .height(620.dp)
+                        .graphicsLayer {
+                            scaleX = heroScale
+                            scaleY = heroScale
+                        }
+                        .clip(RoundedCornerShape(28.dp))
+                        .combinedClickable(
+                            onClick = { heroPulse = true },
+                            onLongClick = {
+                                showAdminVerificationPopup = true
+                                adminVerifyEntry = ""
+                                errorText = null
+                            }
+                        ),
+                    shape = RoundedCornerShape(28.dp),
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer)
+                ) {
+                    Box(modifier = Modifier.fillMaxSize()) {
+                        PremiumAssetImage(
+                            resId = R.drawable.admin_user_card,
+                            contentDescription = "Login hero artwork",
+                            modifier = Modifier.fillMaxSize(),
+                            contentScale = ContentScale.Fit,
+                            cornerRadiusDp = 28
+                        )
+                        Box(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .background(
+                                    Brush.verticalGradient(
+                                        listOf(Color.Transparent, Color(0x99000000))
+                                    )
+                                )
+                        )
+                        Column(
+                            modifier = Modifier
+                                .align(Alignment.BottomStart)
+                                .padding(20.dp),
+                            verticalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            Text(
+                                text = "Nima's App",
+                                style = MaterialTheme.typography.headlineSmall,
+                                color = MaterialTheme.colorScheme.onPrimary,
+                                fontWeight = FontWeight.ExtraBold
+                            )
+                            Text(
+                                text = "Restaurant Tracker",
+                                style = MaterialTheme.typography.bodyLarge,
+                                color = MaterialTheme.colorScheme.onPrimary
+                            )
+                            Text(
+                                text = "Built for premium tablet operations",
+                                style = MaterialTheme.typography.labelLarge,
+                                color = MaterialTheme.colorScheme.onPrimary
+                            )
+                        }
+                    }
+                }
 
                 Card(
                     modifier = Modifier
@@ -107,15 +176,15 @@ fun LoginScreen(
                         horizontalAlignment = Alignment.CenterHorizontally
                     ) {
                         Text(
-                            text = "Keypad Login",
+                            text = "Welcome Back",
                             style = MaterialTheme.typography.headlineMedium,
                             color = MaterialTheme.colorScheme.onBackground,
                             fontWeight = FontWeight.Bold
                         )
                         Spacer(modifier = Modifier.height(8.dp))
                         Text(
-                            text = "Enter your PIN. Admin PIN is 12345.",
-                            style = MaterialTheme.typography.bodyMedium,
+                            text = "Enter PIN",
+                            style = MaterialTheme.typography.titleMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                         Spacer(modifier = Modifier.height(20.dp))
@@ -143,36 +212,38 @@ fun LoginScreen(
                             onClick = {
                                 when {
                                     enteredPin == userPin -> onUserLoginSuccess()
-                                    enteredPin == AdminPin -> {
+                                    enteredPin == loadAdminMainPin(context) -> {
                                         showAdminVerificationPopup = true
-                                        adminSecondPassword = ""
+                                        adminVerifyEntry = ""
                                         errorText = null
                                     }
                                     else -> errorText = "Incorrect PIN"
                                 }
                             },
                             enabled = enteredPin.isNotBlank(),
-                            modifier = Modifier.fillMaxWidth(),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(58.dp),
                             colors = ButtonDefaults.buttonColors()
                         ) {
                             Text(text = "Continue")
+                        }
+
+                        TextButton(
+                            onClick = {
+                                showAdminVerificationPopup = true
+                                adminVerifyEntry = ""
+                                errorText = null
+                            },
+                            modifier = Modifier.align(Alignment.End)
+                        ) {
+                            Text("Admin Verify")
                         }
 
                         errorText?.let {
                             Spacer(modifier = Modifier.height(10.dp))
                             Text(text = it, color = MaterialTheme.colorScheme.error)
                         }
-
-                        Spacer(modifier = Modifier.height(14.dp))
-                        PremiumAssetImage(
-                            resId = R.drawable.restaurant_user_female,
-                            contentDescription = "Restaurant user visual",
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(120.dp),
-                            contentScale = ContentScale.Crop,
-                            cornerRadiusDp = 18
-                        )
                     }
                 }
             }
@@ -183,7 +254,7 @@ fun LoginScreen(
         AlertDialog(
             onDismissRequest = {
                 showAdminVerificationPopup = false
-                adminSecondPassword = ""
+                adminVerifyEntry = ""
             },
             title = {
                 Column(
@@ -196,8 +267,8 @@ fun LoginScreen(
                         contentDescription = "Admin verification artwork",
                         modifier = Modifier
                             .fillMaxWidth()
-                            .height(160.dp),
-                        contentScale = ContentScale.Crop,
+                            .height(240.dp),
+                        contentScale = ContentScale.Fit,
                         cornerRadiusDp = 20
                     )
                     Text("Admin Verification")
@@ -205,28 +276,26 @@ fun LoginScreen(
             },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Text("Enter second password to open Admin Dashboard.")
-                    OutlinedTextField(
-                        value = adminSecondPassword,
-                        onValueChange = {
-                            adminSecondPassword = it.filter { ch -> ch.isDigit() }.take(5)
-                        },
-                        label = { Text("Second Password") },
-                        singleLine = true,
-                        visualTransformation = PasswordVisualTransformation(),
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword)
-                    )
+                    Text("Enter admin password to open Admin Dashboard.")
+                        OutlinedTextField(
+                            value = adminVerifyEntry,
+                            onValueChange = { adminVerifyEntry = it },
+                            label = { Text("Admin Password") },
+                            singleLine = true,
+                            visualTransformation = PasswordVisualTransformation(),
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password)
+                        )
                 }
             },
             confirmButton = {
                 Button(onClick = {
-                    if (adminSecondPassword == AdminSecondPassword) {
+                    if (adminVerifyEntry == loadAdminPassword(context)) {
                         showAdminVerificationPopup = false
-                        adminSecondPassword = ""
+                        adminVerifyEntry = ""
                         onAdminLoginSuccess()
                     } else {
                         showAdminVerificationPopup = false
-                        adminSecondPassword = ""
+                        adminVerifyEntry = ""
                         showWrongAdminPopup = true
                     }
                 }) {
@@ -236,7 +305,7 @@ fun LoginScreen(
             dismissButton = {
                 TextButton(onClick = {
                     showAdminVerificationPopup = false
-                    adminSecondPassword = ""
+                    adminVerifyEntry = ""
                 }) {
                     Text("Cancel")
                 }
@@ -343,11 +412,12 @@ private fun Keypad(
                 horizontalArrangement = Arrangement.spacedBy(10.dp)
             ) {
                 row.forEach { digit ->
-                    OutlinedButton(
+                    Button(
                         onClick = { onDigit(digit) },
                         modifier = Modifier
                             .weight(1f)
-                            .height(72.dp)
+                            .height(86.dp),
+                        shape = RoundedCornerShape(16.dp)
                     ) {
                         Text(text = digit, style = MaterialTheme.typography.titleLarge)
                     }
@@ -359,27 +429,30 @@ private fun Keypad(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(10.dp)
         ) {
-            OutlinedButton(
+            Button(
                 onClick = onClear,
                 modifier = Modifier
                     .weight(1f)
-                    .height(72.dp)
+                    .height(86.dp),
+                shape = RoundedCornerShape(16.dp)
             ) {
                 Text(text = "Clear")
             }
-            OutlinedButton(
+            Button(
                 onClick = { onDigit("0") },
                 modifier = Modifier
                     .weight(1f)
-                    .height(72.dp)
+                    .height(86.dp),
+                shape = RoundedCornerShape(16.dp)
             ) {
                 Text(text = "0", style = MaterialTheme.typography.titleLarge)
             }
-            OutlinedButton(
+            Button(
                 onClick = onBackspace,
                 modifier = Modifier
                     .weight(1f)
-                    .height(72.dp)
+                    .height(86.dp),
+                shape = RoundedCornerShape(16.dp)
             ) {
                 Text(text = "Back")
             }

@@ -40,6 +40,14 @@ class NimasRepository(
         recordDao.insert(domainToEntity(record))
     }
 
+    suspend fun updateRecord(record: FinanceRecord) {
+        recordDao.update(domainToEntity(record))
+    }
+
+    suspend fun deleteRecord(recordId: Long) {
+        recordDao.deleteById(recordId)
+    }
+
     suspend fun saveSettings(settings: RestaurantSettings) {
         settingsDao.upsert(domainToSettingsEntity(settings))
     }

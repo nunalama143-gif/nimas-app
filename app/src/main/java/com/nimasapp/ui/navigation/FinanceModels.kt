@@ -1,5 +1,6 @@
 package com.nimasapp.ui.navigation
 
+import java.time.LocalDate
 import java.time.LocalDateTime
 import java.time.YearMonth
 
@@ -45,6 +46,8 @@ fun RestaurantSettings.compressionQualityInt(): Int {
 }
 
 data class FinanceSummary(
+    val todaySales: Double,
+    val todayExpenses: Double,
     val cashSales: Double,
     val cardSales: Double,
     val otherIncome: Double,
@@ -55,6 +58,7 @@ data class FinanceSummary(
     val totalSales: Double,
     val totalExpenses: Double,
     val totalPayouts: Double,
+    val monthIncome: Double,
     val monthRecordCount: Int,
     val monthProfit: Double
 )
@@ -72,6 +76,15 @@ fun calculateFinanceSummary(
     month: YearMonth = YearMonth.now()
 ): FinanceSummary {
     val monthRecords = records.filter { YearMonth.from(it.createdAt) == month }
+    val today = LocalDate.now()
+
+    val todaySales = records
+        .filter { it.kind == RecordKind.Sale && it.createdAt.toLocalDate() == today }
+        .sumOf { it.numericAmount() }
+
+    val todayExpenses = records
+        .filter { it.kind == RecordKind.Expense && it.createdAt.toLocalDate() == today }
+        .sumOf { it.numericAmount() }
 
     val cashSales = monthRecords
         .filter { it.kind == RecordKind.Sale && it.paymentMethod == PaymentMethod.Cash }
@@ -99,11 +112,14 @@ fun calculateFinanceSummary(
 
     val totalSales = cashSales + cardSales
     val totalExpenses = cashExpenses + cardExpenses
+    val monthIncome = totalSales + otherIncome
     val remainingCash = cashSales + otherIncome - cashExpenses
     val remainingCard = cardSales - cardExpenses
-    val monthProfit = totalSales + otherIncome - totalExpenses
+    val monthProfit = monthIncome - totalExpenses
 
     return FinanceSummary(
+        todaySales = todaySales,
+        todayExpenses = todayExpenses,
         cashSales = cashSales,
         cardSales = cardSales,
         otherIncome = otherIncome,
@@ -114,6 +130,7 @@ fun calculateFinanceSummary(
         totalSales = totalSales,
         totalExpenses = totalExpenses,
         totalPayouts = totalPayouts,
+        monthIncome = monthIncome,
         monthRecordCount = monthRecords.size,
         monthProfit = monthProfit
     )
