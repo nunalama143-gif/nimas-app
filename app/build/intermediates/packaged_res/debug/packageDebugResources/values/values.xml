@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources xmlns:ns1="http://schemas.android.com/tools">
+    <color name="splash_accent">#CB9C2D</color>
+    <color name="splash_background">#111110</color>
+    <string name="app_name">Nima\'s App</string>
+    <style name="Theme.NimasApp" parent="Theme.Material3.DayNight.NoActionBar">
+        <item name="android:statusBarColor" ns1:targetApi="l">@android:color/transparent</item>
+        <item name="android:navigationBarColor">@android:color/black</item>
+    </style>
+    <style name="Theme.NimasApp.Splash" parent="Theme.SplashScreen">
+        <item name="windowSplashScreenBackground">@color/splash_background</item>
+        <item name="windowSplashScreenAnimatedIcon">@drawable/ic_splash_foreground</item>
+        <item name="windowSplashScreenIconBackgroundColor">@color/splash_accent</item>
+        <item name="postSplashScreenTheme">@style/Theme.NimasApp</item>
+    </style>
+</resources>

@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <style name="Base.Theme.SplashScreen.DayNight" parent="Base.Theme.SplashScreen"/>
+    <style name="Theme.NimasApp" parent="Theme.Material3.DayNight.NoActionBar"/>
+    <style name="Theme.NimasApp.Splash" parent="Theme.SplashScreen">
+        <item name="windowSplashScreenBackground">@color/splash_background</item>
+        <item name="windowSplashScreenAnimatedIcon">@drawable/ic_splash_foreground</item>
+        <item name="windowSplashScreenIconBackgroundColor">@color/splash_accent</item>
+        <item name="postSplashScreenTheme">@style/Theme.NimasApp</item>
+    </style>
+</resources>

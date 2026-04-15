@@ -1,0 +1,38 @@
+{
+    "logs": [
+        {
+            "outputFile": "com.nimasapp-mergeDebugResources-54:/values-night-v8/values-night-v8.xml",
+            "map": [
+                {
+                    "source": "C:\\Users\\Nima\\.gradle\\caches\\8.10.2\\transforms\\06b52ee7224c248362f34a250264ee58\\transformed\\core-splashscreen-1.0.1\\res\\values-night-v8\\values-night-v8.xml",
+                    "from": {
+                        "startLines": "2",
+                        "startColumns": "4",
+                        "startOffsets": "55",
+                        "endColumns": "85",
+                        "endOffsets": "136"
+                    }
+                },
+                {
+                    "source": "C:\\Users\\Nima\\OneDrive\\Desktop\\nimas app\\app\\src\\main\\res\\values-night\\themes.xml",
+                    "from": {
+                        "startLines": "9,2",
+                        "startColumns": "4,4",
+                        "startOffsets": "478,57",
+                        "endLines": "9,7",
+                        "endColumns": "81,12",
+                        "endOffsets": "555,470"
+                    },
+                    "to": {
+                        "startLines": "3,4",
+                        "startColumns": "4,4",
+                        "startOffsets": "141,222",
+                        "endLines": "3,9",
+                        "endColumns": "80,12",
+                        "endOffsets": "217,630"
+                    }
+                }
+            ]
+        }
+    ]
+}
