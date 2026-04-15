@@ -88,7 +88,6 @@ fun NimasApp(windowSizeClass: WindowSizeClass) {
                     }
                     composable(LoginRoute) {
                         LoginScreen(
-                            userPin = settings.userPin,
                             onUserLoginSuccess = {
                                 navController.navigate(DashboardRoute) {
                                     popUpTo(LoginRoute) { inclusive = true }

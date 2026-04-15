@@ -57,14 +57,15 @@ import kotlinx.coroutines.delay
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun LoginScreen(
-    userPin: String,
     onUserLoginSuccess: () -> Unit,
     onAdminLoginSuccess: () -> Unit
 ) {
     val context = LocalContext.current
+    var enteredUsername by remember { mutableStateOf("") }
     var enteredPin by remember { mutableStateOf("") }
     var showAdminVerificationPopup by remember { mutableStateOf(false) }
     var showWrongAdminPopup by remember { mutableStateOf(false) }
+    var showWrongUserPopup by remember { mutableStateOf(false) }
     var adminVerifyEntry by remember { mutableStateOf("") }
     var errorText by remember { mutableStateOf<String?>(null) }
     var heroPulse by remember { mutableStateOf(false) }
@@ -183,9 +184,20 @@ fun LoginScreen(
                         )
                         Spacer(modifier = Modifier.height(8.dp))
                         Text(
-                            text = "Enter PIN",
+                            text = "Enter Username and PIN",
                             style = MaterialTheme.typography.titleMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        Spacer(modifier = Modifier.height(12.dp))
+                        OutlinedTextField(
+                            value = enteredUsername,
+                            onValueChange = {
+                                enteredUsername = it
+                                errorText = null
+                            },
+                            label = { Text("Username") },
+                            singleLine = true,
+                            modifier = Modifier.fillMaxWidth()
                         )
                         Spacer(modifier = Modifier.height(20.dp))
                         PinPreview(pinLength = enteredPin.length)
@@ -210,17 +222,29 @@ fun LoginScreen(
 
                         Button(
                             onClick = {
+                                val safeUsername = enteredUsername.trim()
+                                val authenticatedUser = findManagedUserByCredentials(
+                                    context = context,
+                                    username = safeUsername,
+                                    pin = enteredPin
+                                )
+                                // Safe local check to confirm username existence in the stored user list.
+                                val usernameExists = hasManagedUsername(context, safeUsername)
+
                                 when {
-                                    enteredPin == userPin -> onUserLoginSuccess()
+                                    authenticatedUser != null -> onUserLoginSuccess()
                                     enteredPin == loadAdminMainPin(context) -> {
                                         showAdminVerificationPopup = true
                                         adminVerifyEntry = ""
                                         errorText = null
                                     }
-                                    else -> errorText = "Incorrect PIN"
+                                    else -> {
+                                        errorText = if (usernameExists) "Incorrect PIN" else "Invalid username or PIN"
+                                        showWrongUserPopup = true
+                                    }
                                 }
                             },
-                            enabled = enteredPin.isNotBlank(),
+                            enabled = enteredUsername.trim().isNotEmpty() && enteredPin.isNotBlank(),
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .height(58.dp),
@@ -311,6 +335,72 @@ fun LoginScreen(
                 }
             }
         )
+    }
+
+    if (showWrongUserPopup) {
+        val shakeX = remember { Animatable(0f) }
+        LaunchedEffect(Unit) {
+            repeat(3) {
+                shakeX.animateTo(10f, animationSpec = tween(55))
+                shakeX.animateTo(-10f, animationSpec = tween(55))
+            }
+            shakeX.animateTo(0f, animationSpec = tween(55))
+        }
+
+        Dialog(onDismissRequest = { showWrongUserPopup = false }) {
+            Box(contentAlignment = Alignment.TopCenter) {
+                Card(
+                    modifier = Modifier
+                        .padding(top = 42.dp)
+                        .fillMaxWidth(0.9f)
+                        .offset(x = shakeX.value.dp),
+                    shape = RoundedCornerShape(
+                        topStart = 140.dp,
+                        topEnd = 140.dp,
+                        bottomStart = 26.dp,
+                        bottomEnd = 26.dp
+                    ),
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 20.dp, vertical = 24.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Spacer(modifier = Modifier.height(12.dp))
+                        PremiumAssetImage(
+                            resId = R.drawable.wrong_password_nima,
+                            contentDescription = "Wrong login warning artwork",
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(160.dp),
+                            contentScale = ContentScale.Crop,
+                            cornerRadiusDp = 16
+                        )
+                        Text(
+                            text = "Invalid Login",
+                            style = MaterialTheme.typography.headlineMedium,
+                            color = MaterialTheme.colorScheme.error,
+                            fontWeight = FontWeight.ExtraBold
+                        )
+                        Text(
+                            text = errorText ?: "Invalid username or PIN",
+                            style = MaterialTheme.typography.bodyLarge
+                        )
+                        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                            TextButton(onClick = { showWrongUserPopup = false }) {
+                                Text("Cancel")
+                            }
+                            Button(onClick = { showWrongUserPopup = false }) {
+                                Text("Retry")
+                            }
+                        }
+                    }
+                }
+            }
+        }
     }
 
     if (showWrongAdminPopup) {

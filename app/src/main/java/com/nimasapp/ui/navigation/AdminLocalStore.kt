@@ -64,6 +64,14 @@ fun saveAdminManagedUsers(context: Context, users: List<AdminManagedUser>) {
     prefs.edit().putString(AdminUsersKey, jsonArray.toString()).apply()
 }
 
+fun findManagedUserByCredentials(context: Context, username: String, pin: String): AdminManagedUser? {
+    return loadAdminManagedUsers(context).firstOrNull { it.username == username && it.pin == pin }
+}
+
+fun hasManagedUsername(context: Context, username: String): Boolean {
+    return loadAdminManagedUsers(context).any { it.username == username }
+}
+
 fun loadAdminMainPin(context: Context): String {
     val prefs = context.getSharedPreferences(AdminPrefsName, Context.MODE_PRIVATE)
     return prefs.getString(AdminMainPinKey, DefaultAdminMainPin) ?: DefaultAdminMainPin
