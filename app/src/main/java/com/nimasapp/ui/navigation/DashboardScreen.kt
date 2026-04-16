@@ -1,7 +1,7 @@
 package com.nimasapp.ui.navigation
 
-import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.contract.ActivityResultContracts
+import android.graphics.BitmapFactory
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -19,11 +19,15 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material.icons.automirrored.filled.ReceiptLong
+import androidx.compose.material.icons.Icons
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
@@ -41,8 +45,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.painter.BitmapPainter
 import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
@@ -57,7 +62,8 @@ import java.time.format.DateTimeFormatter
 private enum class EntryLauncherMode {
     Sale,
     Expense,
-    OtherIncome
+    OtherIncome,
+    Payout
 }
 
 private data class EntryDraft(
@@ -66,14 +72,14 @@ private data class EntryDraft(
     val amount: String = "",
     val title: String = "",
     val category: String = defaultCategory(mode = mode, paymentMethod = paymentMethod),
-    val createdAt: LocalDateTime = LocalDateTime.now(),
-    val receiptPhotoPath: String? = null
+    val createdAt: LocalDateTime = LocalDateTime.now()
 )
 
 private fun defaultCategory(mode: EntryLauncherMode, paymentMethod: PaymentMethod): String = when (mode) {
     EntryLauncherMode.Sale -> if (paymentMethod == PaymentMethod.Cash) "Cash Sale" else "Card Sale"
     EntryLauncherMode.Expense -> if (paymentMethod == PaymentMethod.Cash) "Cash Expense" else "Card Expense"
     EntryLauncherMode.OtherIncome -> if (paymentMethod == PaymentMethod.Cash) "Other Income Cash" else "Other Income Card"
+    EntryLauncherMode.Payout -> if (paymentMethod == PaymentMethod.Cash) "Cash Payout" else "Card Payout"
 }
 
 private val EntryTimeFormatter: DateTimeFormatter = DateTimeFormatter.ofPattern("MMM d, yyyy  h:mm a")
@@ -83,12 +89,50 @@ private val BronzeMid = Color(0xFF4A2A1B)
 private val BronzeLight = Color(0xFF6B3C24)
 private val BronzeGold = Color(0xFFF0C06A)
 private val BronzeBorder = Color(0xFF9A6230)
+private val ReceiptInactive = Color(0xFF7F7F7F)
+
+private fun EntryDraft.reviewTypeLabel(): String = when (mode) {
+    EntryLauncherMode.Sale -> if (paymentMethod == PaymentMethod.Cash) "Cash Income" else "Card Income"
+    EntryLauncherMode.Expense -> "Expense"
+    EntryLauncherMode.OtherIncome -> "Other Income"
+    EntryLauncherMode.Payout -> "Payout"
+}
+
+private fun EntryDraft.reviewCategoryLabel(): String = if (mode == EntryLauncherMode.Payout) "Payout" else category
+
+private fun EntryDraft.reviewDetailsLabel(): String = title.ifBlank {
+    if (mode == EntryLauncherMode.Payout) "Payout" else reviewCategoryLabel()
+}
+
+private fun EntryDraft.toFinanceRecord(): FinanceRecord {
+    val kindToSave = when (mode) {
+        EntryLauncherMode.Sale -> RecordKind.Sale
+        EntryLauncherMode.Expense -> RecordKind.Expense
+        EntryLauncherMode.OtherIncome -> RecordKind.OtherIncome
+        EntryLauncherMode.Payout -> RecordKind.Payout
+    }
+    val parsedAmount = amount.trim()
+    return FinanceRecord(
+        id = 0L,
+        kind = kindToSave,
+        paymentMethod = paymentMethod,
+        amount = if (parsedAmount.startsWith("$")) parsedAmount else "$${parsedAmount}",
+        title = title.ifBlank {
+            if (mode == EntryLauncherMode.Payout) "Payout" else reviewCategoryLabel()
+        },
+        category = reviewCategoryLabel(),
+        createdAt = createdAt,
+        receiptPhotoPath = null
+    )
+}
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun DashboardScreen(
+    records: List<FinanceRecord>,
     summary: FinanceSummary,
     settings: RestaurantSettings,
+    activeUser: AdminManagedUser?,
     onLogout: () -> Unit,
     onOpenRecords: () -> Unit,
     onOpenPendingCleanup: () -> Unit,
@@ -98,26 +142,14 @@ fun DashboardScreen(
     onSaveRecord: (FinanceRecord) -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val context = LocalContext.current
-    var showProfitDialog by remember { mutableStateOf(false) }
+    var showIncomeSourcesDialog by remember { mutableStateOf(false) }
     var showSalesDialog by remember { mutableStateOf(false) }
+    var showSearchDialog by remember { mutableStateOf(false) }
     var paymentSelectorMode by remember { mutableStateOf<EntryLauncherMode?>(null) }
     var activeDraft by remember { mutableStateOf<EntryDraft?>(null) }
+    var reviewDraft by remember { mutableStateOf<EntryDraft?>(null) }
     var formError by remember { mutableStateOf<String?>(null) }
     val welcomeDate = LocalDate.now().format(DashboardDateFormatter)
-    val receiptPicker = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
-        val currentDraft = activeDraft
-        if (uri != null && currentDraft != null) {
-            val savedPath = saveCompressedReceipt(
-                context = context,
-                sourceUri = uri,
-                quality = settings.compressionQualityInt()
-            )
-            if (savedPath != null) {
-                activeDraft = currentDraft.copy(receiptPhotoPath = savedPath)
-            }
-        }
-    }
 
     Scaffold(modifier = modifier.fillMaxSize()) { innerPadding ->
         LazyColumn(
@@ -138,18 +170,24 @@ fun DashboardScreen(
         ) {
             item {
                 DashboardHeaderRow(
+                    accountName = settings.businessName.ifBlank {
+                        activeUser?.restaurantName?.ifBlank { "Nima's App" } ?: "Nima's App"
+                    },
+                    ownerName = activeUser?.ownerName.orEmpty(),
                     welcomeDate = welcomeDate,
+                    onOpenSearch = { showSearchDialog = true },
+                    onOpenSettings = onOpenSettings,
                     onLogout = onLogout
                 )
             }
             item {
                 DashboardHeroSection(
                     profit = summary.monthProfit.asCurrency(),
-                    todaySales = summary.todaySales.asCurrency(),
-                    todayExpenses = summary.todayExpenses.asCurrency(),
+                    monthSales = summary.totalSales.asCurrency(),
+                    monthExpenses = summary.totalExpenses.asCurrency(),
                     recordCount = summary.monthRecordCount.toString(),
                     onOpenRecords = onOpenRecords,
-                    onOpenProfit = { showProfitDialog = true }
+                    onOpenProfit = { showIncomeSourcesDialog = true }
                 )
             }
             item {
@@ -170,10 +208,10 @@ fun DashboardScreen(
             }
             item {
                 ActionTileRow(
-                    leftTitle = "Inventory",
-                    leftBody = "Manage and track inventory.",
-                    leftBadge = "IV",
-                    leftClick = onOpenRecords,
+                    leftTitle = "Payout",
+                    leftBody = "Record money-out payouts to companies or people.",
+                    leftBadge = "PO",
+                    leftClick = { paymentSelectorMode = EntryLauncherMode.Payout },
                     centerTitle = "Reports",
                     centerBody = "View and export detailed reports.",
                     centerBadge = "RP",
@@ -189,8 +227,20 @@ fun DashboardScreen(
         }
     }
 
-    if (showProfitDialog) {
-        ProfitBreakdownDialog(summary = summary, onDismiss = { showProfitDialog = false })
+    if (showIncomeSourcesDialog) {
+        IncomeSourceDialog(
+            cashNet = summary.remainingCash,
+            cardNet = summary.remainingCard,
+            totalProfit = summary.monthProfit,
+            onDismiss = { showIncomeSourcesDialog = false }
+        )
+    }
+
+    if (showSearchDialog) {
+        DashboardSearchDialog(
+            records = records,
+            onDismiss = { showSearchDialog = false }
+        )
     }
 
     if (showSalesDialog) {
@@ -225,7 +275,12 @@ fun DashboardScreen(
 
     paymentSelectorMode?.let { mode ->
         PaymentMethodDialog(
-            title = if (mode == EntryLauncherMode.Expense) "Enter Expenses" else "Other Income",
+            title = when (mode) {
+                EntryLauncherMode.Expense -> "Enter Expenses"
+                EntryLauncherMode.OtherIncome -> "Other Income"
+                EntryLauncherMode.Payout -> "Payout"
+                EntryLauncherMode.Sale -> "Sales"
+            },
             onSelect = { method ->
                 activeDraft = EntryDraft(
                     mode = mode,
@@ -234,6 +289,7 @@ fun DashboardScreen(
                         EntryLauncherMode.Expense -> "Expense Entry"
                         EntryLauncherMode.OtherIncome -> "Other Income Entry"
                         EntryLauncherMode.Sale -> "Sale Entry"
+                        EntryLauncherMode.Payout -> "Payout"
                     }
                 )
                 paymentSelectorMode = null
@@ -256,28 +312,8 @@ fun DashboardScreen(
                 if (parsedAmount.isBlank()) {
                     formError = "Amount is required"
                 } else {
-                    onSaveRecord(
-                        FinanceRecord(
-                            id = System.currentTimeMillis(),
-                            kind = when (draft.mode) {
-                                EntryLauncherMode.Sale -> RecordKind.Sale
-                                EntryLauncherMode.Expense -> RecordKind.Expense
-                                EntryLauncherMode.OtherIncome -> RecordKind.OtherIncome
-                            },
-                            paymentMethod = draft.paymentMethod,
-                            amount = if (parsedAmount.startsWith("$")) parsedAmount else "$${parsedAmount}",
-                            title = draft.title.ifBlank { draft.category },
-                            category = draft.category,
-                            createdAt = draft.createdAt,
-                            receiptPhotoPath = draft.receiptPhotoPath
-                        )
-                    )
-                    activeDraft = null
-                    formError = null
+                    reviewDraft = draft
                 }
-            },
-            onAttachReceipt = {
-                receiptPicker.launch("image/*")
             },
             onDismiss = {
                 activeDraft = null
@@ -285,11 +321,31 @@ fun DashboardScreen(
             }
         )
     }
+
+    reviewDraft?.let { draft ->
+        EntryReviewDialog(
+            draft = draft,
+            onConfirmSave = {
+                val record = draft.toFinanceRecord()
+                onSaveRecord(record)
+                reviewDraft = null
+                activeDraft = null
+                formError = null
+            },
+            onCancel = {
+                reviewDraft = null
+            }
+        )
+    }
 }
 
 @Composable
 private fun DashboardHeaderRow(
+    accountName: String,
+    ownerName: String,
     welcomeDate: String,
+    onOpenSearch: () -> Unit,
+    onOpenSettings: () -> Unit,
     onLogout: () -> Unit
 ) {
     Card(
@@ -306,22 +362,28 @@ private fun DashboardHeaderRow(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(10.dp)
         ) {
-            HeaderIconButton("≡") {}
             Column(modifier = Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally) {
                 Text(
-                    text = "Welcome back, Nima!",
+                    text = accountName.ifBlank { "Nima's App" },
                     color = BronzeGold,
                     style = MaterialTheme.typography.headlineSmall,
                     fontWeight = FontWeight.ExtraBold
                 )
+                if (ownerName.isNotBlank()) {
+                    Text(
+                        text = ownerName,
+                        color = Color(0xFFE7D0A5),
+                        style = MaterialTheme.typography.bodyMedium
+                    )
+                }
                 Text(
                     text = welcomeDate,
                     color = Color(0xFFE7D0A5),
                     style = MaterialTheme.typography.bodyMedium
                 )
             }
-            HeaderIconButton("⌕") {}
-            HeaderIconButton("⚙") {}
+            HeaderIconButton("⌕", onClick = onOpenSearch)
+            HeaderIconButton("⚙", onClick = onOpenSettings)
             TextButton(onClick = onLogout) {
                 Text("Logout", color = BronzeGold, fontWeight = FontWeight.Bold)
             }
@@ -347,8 +409,8 @@ private fun HeaderIconButton(label: String, onClick: () -> Unit) {
 @Composable
 private fun DashboardHeroSection(
     profit: String,
-    todaySales: String,
-    todayExpenses: String,
+    monthSales: String,
+    monthExpenses: String,
     recordCount: String,
     onOpenRecords: () -> Unit,
     onOpenProfit: () -> Unit
@@ -427,13 +489,13 @@ private fun DashboardHeroSection(
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
                         SummaryMiniCard(
-                            title = "January Sales",
-                            value = todaySales,
+                            title = "This Month Sales",
+                            value = monthSales,
                             modifier = Modifier.weight(1f)
                         )
                         SummaryMiniCard(
-                            title = "January Expenses",
-                            value = todayExpenses,
+                            title = "This Month Expenses",
+                            value = monthExpenses,
                             modifier = Modifier.weight(1f)
                         )
                         SummaryMiniCard(
@@ -574,35 +636,332 @@ private fun ActionTile(
 }
 
 @Composable
-private fun ProfitBreakdownDialog(summary: FinanceSummary, onDismiss: () -> Unit) {
+private fun IncomeSourceDialog(
+    cashNet: Double,
+    cardNet: Double,
+    totalProfit: Double,
+    onDismiss: () -> Unit
+) {
     Dialog(
         onDismissRequest = onDismiss,
         properties = DialogProperties(dismissOnClickOutside = true)
     ) {
         Card(
             shape = RoundedCornerShape(24.dp),
-            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
+            colors = CardDefaults.cardColors(containerColor = BronzeMid),
+            modifier = Modifier.fillMaxWidth()
         ) {
             Column(
                 modifier = Modifier.padding(22.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                Text("This Month Profit Breakdown", style = MaterialTheme.typography.headlineMedium)
-                ProfitLine("Cash Sales", summary.cashSales.asCurrency())
-                ProfitLine("Card Sales", summary.cardSales.asCurrency())
-                ProfitLine("Other Income", summary.otherIncome.asCurrency())
-                ProfitLine("Cash Expenses", summary.cashExpenses.asCurrency())
-                ProfitLine("Card Expenses", summary.cardExpenses.asCurrency())
-                ProfitLine("Remaining Cash", summary.remainingCash.asCurrency())
-                ProfitLine("Remaining Card", summary.remainingCard.asCurrency())
-                ProfitLine("This Month Profit", summary.monthProfit.asCurrency())
+                Text(
+                    "This Month Net Profit",
+                    style = MaterialTheme.typography.headlineMedium,
+                    color = BronzeGold,
+                    fontWeight = FontWeight.ExtraBold
+                )
+                Text(
+                    // Cash net = cashIncome - cashExpenses - cashPayouts
+                    // Card net = cardIncome - cardExpenses - cardPayouts
+                    "Remaining profit after expenses and payouts, split by payment type.",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = Color(0xFFE7D0A5)
+                )
+                ProfitLine("Cash Remaining", cashNet.asCurrency())
+                ProfitLine("Card Remaining", cardNet.asCurrency())
+                ProfitLine("Total Net Profit", totalProfit.asCurrency())
+                if (totalProfit <= 0.0 && cashNet <= 0.0 && cardNet <= 0.0) {
+                    Text(
+                        "No profit recorded for this month yet.",
+                        style = MaterialTheme.typography.bodyLarge,
+                        color = Color(0xFFE7D0A5)
+                    )
+                }
                 Spacer(modifier = Modifier.height(2.dp))
                 TextButton(onClick = onDismiss, modifier = Modifier.align(Alignment.End)) {
-                    Text("Close")
+                    Text("Close", color = BronzeGold)
                 }
             }
         }
     }
+}
+
+@Composable
+private fun DashboardSearchDialog(
+    records: List<FinanceRecord>,
+    onDismiss: () -> Unit
+) {
+    var dayInput by remember { mutableStateOf("") }
+    var monthInput by remember { mutableStateOf("") }
+    var errorText by remember { mutableStateOf<String?>(null) }
+    var receiptStatusMessage by remember { mutableStateOf<String?>(null) }
+    var filteredRecords by remember { mutableStateOf<List<FinanceRecord>>(emptyList()) }
+    var viewingReceiptPath by remember { mutableStateOf<String?>(null) }
+
+    if (viewingReceiptPath != null) {
+        val path = viewingReceiptPath!!
+        Dialog(onDismissRequest = { viewingReceiptPath = null }) {
+            Card(
+                shape = RoundedCornerShape(18.dp),
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(
+                    modifier = Modifier.padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Text("Receipt", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+                    val bitmap = remember(path) { BitmapFactory.decodeFile(path) }
+                    if (bitmap != null) {
+                        Image(
+                            painter = BitmapPainter(bitmap.asImageBitmap()),
+                            contentDescription = "Receipt image",
+                            modifier = Modifier.fillMaxWidth(),
+                            contentScale = ContentScale.FillWidth
+                        )
+                    } else {
+                        Text("Could not load receipt image.", color = MaterialTheme.colorScheme.error)
+                    }
+                    TextButton(onClick = { viewingReceiptPath = null }, modifier = Modifier.align(Alignment.End)) {
+                        Text("Close")
+                    }
+                }
+            }
+        }
+        return
+    }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Search Records") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text("Search by day (YYYY-MM-DD) or month (YYYY-MM).")
+                OutlinedTextField(
+                    value = dayInput,
+                    onValueChange = {
+                        dayInput = it
+                        errorText = null
+                        receiptStatusMessage = null
+                    },
+                    label = { Text("Day") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                OutlinedTextField(
+                    value = monthInput,
+                    onValueChange = {
+                        monthInput = it
+                        errorText = null
+                        receiptStatusMessage = null
+                    },
+                    label = { Text("Month") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                Button(
+                    onClick = {
+                        val trimmedDay = dayInput.trim()
+                        val trimmedMonth = monthInput.trim()
+                        val relevantRecords = records.filter {
+                            it.kind == RecordKind.Sale || it.kind == RecordKind.OtherIncome || it.kind == RecordKind.Expense
+                        }
+
+                        filteredRecords = when {
+                            trimmedDay.isNotBlank() -> {
+                                val targetDate = runCatching { LocalDate.parse(trimmedDay) }.getOrNull()
+                                if (targetDate == null) {
+                                    errorText = "Invalid day format. Use YYYY-MM-DD."
+                                    emptyList()
+                                } else {
+                                    relevantRecords.filter { it.createdAt.toLocalDate() == targetDate }
+                                }
+                            }
+                            trimmedMonth.isNotBlank() -> {
+                                val targetMonth = runCatching { java.time.YearMonth.parse(trimmedMonth) }.getOrNull()
+                                if (targetMonth == null) {
+                                    errorText = "Invalid month format. Use YYYY-MM."
+                                    emptyList()
+                                } else {
+                                    relevantRecords.filter { java.time.YearMonth.from(it.createdAt) == targetMonth }
+                                }
+                            }
+                            else -> {
+                                errorText = "Enter a day or month to search."
+                                emptyList()
+                            }
+                        }
+                        if (filteredRecords.isNotEmpty()) {
+                            receiptStatusMessage = null
+                        }
+                    },
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text("Search")
+                }
+
+                errorText?.let {
+                    Text(it, color = MaterialTheme.colorScheme.error)
+                }
+
+                receiptStatusMessage?.let {
+                    Text(it, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+
+                if (filteredRecords.isNotEmpty()) {
+                    val expenseResults = filteredRecords.filter { it.kind == RecordKind.Expense }
+                    val incomeResults = filteredRecords.filter { it.kind != RecordKind.Expense }
+
+                    LazyColumn(modifier = Modifier.height(280.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        if (expenseResults.isNotEmpty()) {
+                            item {
+                                Text(
+                                    "Expenses",
+                                    style = MaterialTheme.typography.titleMedium,
+                                    fontWeight = FontWeight.Bold,
+                                    color = MaterialTheme.colorScheme.error
+                                )
+                            }
+                            items(expenseResults.size) { index ->
+                                val record = expenseResults[index]
+                                SearchResultRow(
+                                    record = record,
+                                    hasReceipt = !record.receiptPhotoPath.isNullOrBlank(),
+                                    onViewReceipt = if (record.receiptPhotoPath != null) {
+                                        { viewingReceiptPath = record.receiptPhotoPath }
+                                    } else {
+                                        { receiptStatusMessage = "No receipt attached" }
+                                    }
+                                )
+                            }
+                        }
+                        if (incomeResults.isNotEmpty()) {
+                            item {
+                                Text(
+                                    "Income",
+                                    style = MaterialTheme.typography.titleMedium,
+                                    fontWeight = FontWeight.Bold,
+                                    color = MaterialTheme.colorScheme.primary
+                                )
+                            }
+                            items(incomeResults.size) { index ->
+                                val record = incomeResults[index]
+                                SearchResultRow(
+                                    record = record,
+                                    hasReceipt = !record.receiptPhotoPath.isNullOrBlank(),
+                                    onViewReceipt = if (record.receiptPhotoPath != null) {
+                                        { viewingReceiptPath = record.receiptPhotoPath }
+                                    } else {
+                                        { receiptStatusMessage = "No receipt attached" }
+                                    }
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = onDismiss) {
+                Text("Close")
+            }
+        }
+    )
+}
+
+@Composable
+private fun SearchResultRow(
+    record: FinanceRecord,
+    hasReceipt: Boolean,
+    onViewReceipt: (() -> Unit)?
+) {
+    Card(
+        shape = RoundedCornerShape(10.dp),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerHigh)
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 10.dp, vertical = 8.dp),
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Text(
+                    record.title,
+                    style = MaterialTheme.typography.bodyMedium,
+                    fontWeight = FontWeight.SemiBold
+                )
+                Text(
+                    "${record.createdAt.toLocalDate()}  •  ${record.paymentMethod?.name ?: ""}",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+            Text(
+                record.amount,
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.Bold,
+                color = MaterialTheme.colorScheme.primary,
+                modifier = Modifier.padding(end = 6.dp)
+            )
+            Button(
+                onClick = { onViewReceipt?.invoke() },
+                modifier = Modifier.height(42.dp),
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = if (hasReceipt) BronzeGold else ReceiptInactive,
+                    contentColor = if (hasReceipt) BronzeDark else Color.White
+                )
+            ) {
+                if (hasReceipt) {
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Filled.ReceiptLong,
+                        contentDescription = null,
+                        modifier = Modifier.size(16.dp)
+                    )
+                    Spacer(modifier = Modifier.size(6.dp))
+                }
+                Text(
+                    text = if (hasReceipt) "View Receipt" else "No Receipt",
+                    style = MaterialTheme.typography.labelLarge,
+                    fontWeight = FontWeight.SemiBold
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun EntryReviewDialog(
+    draft: EntryDraft,
+    onConfirmSave: () -> Unit,
+    onCancel: () -> Unit
+) {
+    AlertDialog(
+        onDismissRequest = onCancel,
+        title = { Text("Review Entry", fontWeight = FontWeight.Bold) },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text("Type: ${draft.reviewTypeLabel()}")
+                Text("Category: ${draft.reviewCategoryLabel()}")
+                Text("Amount: ${draft.amount.trim().ifBlank { "-" }}")
+                Text("Note/Details: ${draft.reviewDetailsLabel()}")
+                Text("Date: ${draft.createdAt.format(EntryTimeFormatter)}")
+                Text("Receipt Attached: No")
+            }
+        },
+        confirmButton = {
+            Button(onClick = onConfirmSave) {
+                Text("Confirm Save")
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onCancel) {
+                Text("Cancel")
+            }
+        }
+    )
 }
 
 @Composable
@@ -689,7 +1048,6 @@ private fun EntryFormDialog(
     errorText: String?,
     onDraftChange: (EntryDraft) -> Unit,
     onSave: () -> Unit,
-    onAttachReceipt: () -> Unit,
     onDismiss: () -> Unit
 ) {
     Dialog(onDismissRequest = onDismiss) {
@@ -707,6 +1065,7 @@ private fun EntryFormDialog(
                         EntryLauncherMode.Sale -> "Sales Entry Form"
                         EntryLauncherMode.Expense -> "Expense Entry Form"
                         EntryLauncherMode.OtherIncome -> "Other Income Entry Form"
+                        EntryLauncherMode.Payout -> "Payout Entry Form"
                     },
                     style = MaterialTheme.typography.headlineMedium,
                     fontWeight = FontWeight.Bold
@@ -727,39 +1086,16 @@ private fun EntryFormDialog(
                 OutlinedTextField(
                     value = draft.title,
                     onValueChange = { onDraftChange(draft.copy(title = it)) },
-                    label = { Text("Title or Note") },
+                    label = { Text(if (draft.mode == EntryLauncherMode.Payout) "Name" else "Title or Note") },
                     modifier = Modifier.fillMaxWidth()
                 )
-                OutlinedTextField(
-                    value = draft.category,
-                    onValueChange = { onDraftChange(draft.copy(category = it)) },
-                    label = { Text("Category") },
-                    modifier = Modifier.fillMaxWidth()
-                )
-                if (draft.mode != EntryLauncherMode.OtherIncome) {
-                    Card(
-                        shape = RoundedCornerShape(18.dp),
-                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerHigh),
+                if (draft.mode != EntryLauncherMode.Payout) {
+                    OutlinedTextField(
+                        value = draft.category,
+                        onValueChange = { onDraftChange(draft.copy(category = it)) },
+                        label = { Text("Category") },
                         modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Column(modifier = Modifier.padding(16.dp)) {
-                            Text(
-                                text = "Receipt Photo",
-                                style = MaterialTheme.typography.titleMedium,
-                                color = MaterialTheme.colorScheme.primary,
-                                fontWeight = FontWeight.SemiBold
-                            )
-                            Text(
-                                text = draft.receiptPhotoPath?.let { "Attached: ${it.substringAfterLast('\\')}" }
-                                    ?: "Optional photo attachment for sales/expense records.",
-                                style = MaterialTheme.typography.bodyMedium
-                            )
-                            Spacer(modifier = Modifier.height(8.dp))
-                            Button(onClick = onAttachReceipt) {
-                                Text(if (draft.receiptPhotoPath == null) "Attach Receipt" else "Replace Receipt")
-                            }
-                        }
-                    }
+                    )
                 }
                 errorText?.let {
                     Text(text = it, color = MaterialTheme.colorScheme.error)

@@ -31,7 +31,7 @@ import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.LockReset
 import androidx.compose.material.icons.filled.PersonAdd
 import androidx.compose.material.icons.filled.PowerSettingsNew
-import androidx.compose.material.icons.filled.ReceiptLong
+import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -67,6 +67,7 @@ import androidx.compose.ui.unit.sp
 import com.nimasapp.R
 import com.nimasapp.ui.components.PremiumAssetImage
 import java.time.LocalDate
+import java.time.YearMonth
 import java.time.format.DateTimeFormatter
 
 private val AdminBronzeDark = Color(0xFF2B1810)
@@ -78,10 +79,31 @@ private val AdminSubText = Color(0xFFBBA880)
 private val AdminLogoutRed = Color(0xFFE07070)
 
 private val AdminDateFormatter: DateTimeFormatter = DateTimeFormatter.ofPattern("EEEE, MMMM d, yyyy")
+private val AdminMonthFormatter: DateTimeFormatter = DateTimeFormatter.ofPattern("MMMM yyyy")
 
 private enum class UserSelectionMode {
     Manage,
     ResetPin
+}
+
+private enum class AdminSecurityMode {
+    Overview,
+    ResetPin,
+    ResetPassword
+}
+
+private fun settingsSlotForManagedUserId(userId: Long): Int {
+    val mixed = (userId xor (userId ushr 32)).toInt() and Int.MAX_VALUE
+    return mixed.coerceAtLeast(1)
+}
+
+private fun AdminManagedUser.isHiddenAdminAccount(adminPin: String): Boolean {
+    val restaurantKey = restaurantName.trim().lowercase()
+    val ownerKey = ownerName.trim().lowercase()
+    val adminRestaurantNames = setOf("admin", "owner", "admin account", "owner account", "nima's app", "nimas app")
+    val adminOwnerNames = setOf("admin", "owner", "nima", "nima admin")
+
+    return pin == adminPin || restaurantKey in adminRestaurantNames || ownerKey in adminOwnerNames
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -89,15 +111,18 @@ private enum class UserSelectionMode {
 fun AdminDashboardScreen(
     summary: FinanceSummary,
     totalRecords: Int,
-    onOpenRecords: () -> Unit,
+    records: List<FinanceRecord>,
     onOpenReports: () -> Unit,
     onOpenCleanup: () -> Unit,
     onOpenSettings: () -> Unit,
+    onDeleteRecord: (Long) -> Unit,
+    onResetMonth: (Int, YearMonth) -> Unit,
     onLogout: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
     val users = remember { mutableStateListOf<AdminManagedUser>() }
+    val adminPin = remember { loadAdminMainPin(context) }
     var didLoadUsers by remember { mutableStateOf(false) }
 
     var infoDialog by remember { mutableStateOf<Pair<String, String>?>(null) }
@@ -105,25 +130,28 @@ fun AdminDashboardScreen(
     var userSelectionMode by remember { mutableStateOf(UserSelectionMode.Manage) }
     var showUserSelectionDialog by remember { mutableStateOf(false) }
     var selectedUserId by remember { mutableStateOf<Long?>(null) }
+    var pendingDeleteUserId by remember { mutableStateOf<Long?>(null) }
+    var showDeleteInputUserDialog by remember { mutableStateOf(false) }
+    var deleteInputUserId by remember { mutableStateOf<Long?>(null) }
+    var deleteInputDateText by remember { mutableStateOf("") }
+    var deleteInputDateError by remember { mutableStateOf<String?>(null) }
+    var pendingDeleteRecordId by remember { mutableStateOf<Long?>(null) }
+    var showResetMonthUserDialog by remember { mutableStateOf(false) }
+    var resetMonthUserId by remember { mutableStateOf<Long?>(null) }
+    var resetMonthMonthInput by remember { mutableStateOf("") }
+    var resetMonthYearInput by remember { mutableStateOf("") }
+    var resetMonthError by remember { mutableStateOf<String?>(null) }
+    var pendingResetMonth by remember { mutableStateOf<YearMonth?>(null) }
+    var showFinalResetMonthConfirmation by remember { mutableStateOf(false) }
     var showSecurityDialog by remember { mutableStateOf(false) }
 
     val dateString = LocalDate.now().format(AdminDateFormatter)
+    val visibleUsers = users.filterNot { it.isHiddenAdminAccount(adminPin) }
 
     LaunchedEffect(Unit) {
         if (!didLoadUsers) {
             val loadedUsers = loadAdminManagedUsers(context)
-            if (loadedUsers.isEmpty()) {
-                users.add(
-                    AdminManagedUser(
-                        id = 1L,
-                        firstName = "Nima",
-                        lastName = "Owner",
-                        username = "nima_owner",
-                        pin = "12345"
-                    )
-                )
-                saveAdminManagedUsers(context, users)
-            } else {
+            if (loadedUsers.isNotEmpty()) {
                 users.addAll(loadedUsers)
             }
             didLoadUsers = true
@@ -145,21 +173,21 @@ fun AdminDashboardScreen(
                 horizontalArrangement = Arrangement.spacedBy(14.dp)
             ) {
                 AdminLeftPanel(
-                    usersCount = users.size,
+                    usersCount = visibleUsers.size,
                     totalRecords = totalRecords,
                     modifier = Modifier
                         .weight(0.30f)
                         .fillMaxHeight()
                 )
                 AdminRightContent(
-                    usersCount = users.size,
+                    usersCount = visibleUsers.size,
                     summary = summary,
                     totalRecords = totalRecords,
                     dateString = dateString,
-                    onOpenRecords = onOpenRecords,
                     onOpenReports = onOpenReports,
                     onOpenCleanup = onOpenCleanup,
-                    onOpenSettings = onOpenSettings,
+                    onOpenDeleteInput = { showDeleteInputUserDialog = true },
+                    onOpenResetMonth = { showResetMonthUserDialog = true },
                     onManageAccounts = {
                         userSelectionMode = UserSelectionMode.Manage
                         showUserSelectionDialog = true
@@ -180,19 +208,20 @@ fun AdminDashboardScreen(
 
     if (showCreateUserDialog) {
         CreateUserDialog(
+            existingPins = users.map { it.pin }.toSet(),
             onDismiss = { showCreateUserDialog = false },
             onSave = { createdUser ->
                 users.add(createdUser)
                 saveAdminManagedUsers(context, users)
                 showCreateUserDialog = false
-                infoDialog = "User Created" to "${createdUser.fullName} was added to local account list."
+                infoDialog = "User Created" to "${createdUser.displayName} was added to local account list."
             }
         )
     }
 
     if (showUserSelectionDialog) {
         UserSelectionDialog(
-            users = users,
+            users = visibleUsers,
             mode = userSelectionMode,
             onDismiss = { showUserSelectionDialog = false },
             onSelectUser = { user ->
@@ -203,32 +232,270 @@ fun AdminDashboardScreen(
     }
 
     selectedUserId?.let { userId ->
-        val activeUser = users.firstOrNull { it.id == userId }
+        val activeUser = visibleUsers.firstOrNull { it.id == userId }
         if (activeUser != null) {
             UserDetailDialog(
                 user = activeUser,
                 mode = userSelectionMode,
                 onDismiss = { selectedUserId = null },
+                onDeleteUser = if (userSelectionMode == UserSelectionMode.Manage) {
+                    { pendingDeleteUserId = userId }
+                } else {
+                    null
+                },
                 onSavePin = { updatedPin ->
-                    val index = users.indexOfFirst { it.id == userId }
-                    if (index >= 0) {
-                        users[index] = users[index].copy(pin = updatedPin)
-                        saveAdminManagedUsers(context, users)
+                    if (users.any { it.id != userId && it.pin == updatedPin }) {
+                        infoDialog = "PIN In Use" to "This PIN already belongs to another account. Choose a unique PIN."
+                    } else {
+                        val index = users.indexOfFirst { it.id == userId }
+                        if (index >= 0) {
+                            users[index] = users[index].copy(pin = updatedPin)
+                            saveAdminManagedUsers(context, users)
+                        }
+                        selectedUserId = null
+                        infoDialog = "PIN Updated" to "${activeUser.restaurantName} PIN was updated successfully."
                     }
-                    selectedUserId = null
-                    infoDialog = "PIN Updated" to "${activeUser.username} PIN was updated successfully."
                 }
             )
+        }
+    }
+
+    pendingDeleteUserId?.let { userId ->
+        val targetUser = visibleUsers.firstOrNull { it.id == userId }
+        if (targetUser != null) {
+            AlertDialog(
+                onDismissRequest = { pendingDeleteUserId = null },
+                containerColor = AdminBronzeMid,
+                titleContentColor = AdminBronzeGold,
+                textContentColor = AdminSubText,
+                title = { Text("Delete Account", fontWeight = FontWeight.Bold) },
+                text = { Text("Delete this restaurant account?") },
+                confirmButton = {
+                    Button(
+                        onClick = {
+                            users.removeAll { it.id == userId }
+                            saveAdminManagedUsers(context, users)
+                            pendingDeleteUserId = null
+                            selectedUserId = null
+                            infoDialog = "Account Deleted" to "${targetUser.restaurantName} was removed from the active user list."
+                        }
+                    ) {
+                        Text("Confirm")
+                    }
+                },
+                dismissButton = {
+                    TextButton(onClick = { pendingDeleteUserId = null }) {
+                        Text("Cancel", color = AdminBronzeGold)
+                    }
+                }
+            )
+        } else {
+            pendingDeleteUserId = null
+        }
+    }
+
+    if (showDeleteInputUserDialog) {
+        DeleteInputRestaurantDialog(
+            users = visibleUsers,
+            onDismiss = { showDeleteInputUserDialog = false },
+            onSelectUser = { user ->
+                deleteInputUserId = user.id
+                deleteInputDateText = ""
+                deleteInputDateError = null
+                showDeleteInputUserDialog = false
+            }
+        )
+    }
+
+    deleteInputUserId?.let { userId ->
+        val targetUser = visibleUsers.firstOrNull { it.id == userId }
+        if (targetUser != null) {
+            val targetDate = runCatching { LocalDate.parse(deleteInputDateText.trim()) }.getOrNull()
+            val userSlot = settingsSlotForManagedUserId(targetUser.id)
+            val matchingRecords = if (targetDate != null) {
+                records.filter { it.userId == userSlot && it.createdAt.toLocalDate() == targetDate }
+            } else {
+                emptyList()
+            }
+
+            if (targetDate == null) {
+                DeleteInputDateDialog(
+                    user = targetUser,
+                    dateText = deleteInputDateText,
+                    errorText = deleteInputDateError,
+                    onDateChange = {
+                        deleteInputDateText = it
+                        deleteInputDateError = null
+                    },
+                    onDismiss = {
+                        deleteInputUserId = null
+                        deleteInputDateText = ""
+                        deleteInputDateError = null
+                    },
+                    onContinue = {
+                        if (runCatching { LocalDate.parse(deleteInputDateText.trim()) }.getOrNull() == null) {
+                            deleteInputDateError = "Enter a valid date like 2026-04-15."
+                        }
+                    }
+                )
+            } else {
+                DeleteInputRecordsDialog(
+                    user = targetUser,
+                    targetDate = targetDate,
+                    records = matchingRecords,
+                    onDismiss = {
+                        deleteInputUserId = null
+                        deleteInputDateText = ""
+                        deleteInputDateError = null
+                    },
+                    onChangeDate = {
+                        deleteInputDateText = ""
+                        deleteInputDateError = null
+                    },
+                    onDeleteRecord = { record ->
+                        pendingDeleteRecordId = record.id
+                    }
+                )
+            }
+        } else {
+            deleteInputUserId = null
+            deleteInputDateText = ""
+            deleteInputDateError = null
+        }
+    }
+
+    if (showResetMonthUserDialog) {
+        ResetMonthRestaurantDialog(
+            users = visibleUsers,
+            onDismiss = { showResetMonthUserDialog = false },
+            onSelectUser = { user ->
+                resetMonthUserId = user.id
+                resetMonthMonthInput = ""
+                resetMonthYearInput = ""
+                resetMonthError = null
+                pendingResetMonth = null
+                showFinalResetMonthConfirmation = false
+                showResetMonthUserDialog = false
+            }
+        )
+    }
+
+    resetMonthUserId?.let { userId ->
+        val targetUser = visibleUsers.firstOrNull { it.id == userId }
+        if (targetUser != null) {
+            if (pendingResetMonth == null) {
+                ResetMonthSelectionDialog(
+                    user = targetUser,
+                    monthInput = resetMonthMonthInput,
+                    yearInput = resetMonthYearInput,
+                    errorText = resetMonthError,
+                    onMonthChange = {
+                        resetMonthMonthInput = it.filter { ch -> ch.isDigit() }.take(2)
+                        resetMonthError = null
+                    },
+                    onYearChange = {
+                        resetMonthYearInput = it.filter { ch -> ch.isDigit() }.take(4)
+                        resetMonthError = null
+                    },
+                    onDismiss = {
+                        resetMonthUserId = null
+                        resetMonthMonthInput = ""
+                        resetMonthYearInput = ""
+                        resetMonthError = null
+                    },
+                    onContinue = {
+                        val month = resetMonthMonthInput.toIntOrNull()
+                        val year = resetMonthYearInput.toIntOrNull()
+                        when {
+                            month == null || month !in 1..12 -> resetMonthError = "Enter a valid month from 1 to 12."
+                            year == null || year < 2000 -> resetMonthError = "Enter a valid year like 2026."
+                            else -> pendingResetMonth = YearMonth.of(year, month)
+                        }
+                    }
+                )
+            } else {
+                val targetMonth = pendingResetMonth!!
+                ResetMonthConfirmationDialog(
+                    user = targetUser,
+                    month = targetMonth,
+                    onDismiss = {
+                        pendingResetMonth = null
+                        resetMonthUserId = null
+                        resetMonthMonthInput = ""
+                        resetMonthYearInput = ""
+                        resetMonthError = null
+                        showFinalResetMonthConfirmation = false
+                    },
+                    onBack = {
+                        pendingResetMonth = null
+                        showFinalResetMonthConfirmation = false
+                    },
+                    onContinue = { showFinalResetMonthConfirmation = true },
+                    showFinalConfirmation = showFinalResetMonthConfirmation,
+                    onFinalConfirm = {
+                        val userSlot = settingsSlotForManagedUserId(targetUser.id)
+                        onResetMonth(userSlot, targetMonth)
+                        infoDialog = "Month Reset" to "All records for ${targetMonth.format(AdminMonthFormatter)} were reset for ${targetUser.restaurantName}."
+                        pendingResetMonth = null
+                        resetMonthUserId = null
+                        resetMonthMonthInput = ""
+                        resetMonthYearInput = ""
+                        resetMonthError = null
+                        showFinalResetMonthConfirmation = false
+                    }
+                )
+            }
+        } else {
+            resetMonthUserId = null
+            pendingResetMonth = null
+            showFinalResetMonthConfirmation = false
+        }
+    }
+
+    pendingDeleteRecordId?.let { recordId ->
+        val record = records.firstOrNull { it.id == recordId }
+        if (record != null) {
+            AlertDialog(
+                onDismissRequest = { pendingDeleteRecordId = null },
+                containerColor = AdminBronzeMid,
+                titleContentColor = AdminBronzeGold,
+                textContentColor = AdminSubText,
+                title = { Text("Delete Input", fontWeight = FontWeight.Bold) },
+                text = { Text("Delete this saved entry only?") },
+                confirmButton = {
+                    Button(
+                        onClick = {
+                            onDeleteRecord(recordId)
+                            pendingDeleteRecordId = null
+                            infoDialog = "Entry Deleted" to "The selected financial entry was deleted and totals were recalculated from current records."
+                        }
+                    ) {
+                        Text("Delete")
+                    }
+                },
+                dismissButton = {
+                    TextButton(onClick = { pendingDeleteRecordId = null }) {
+                        Text("Cancel", color = AdminBronzeGold)
+                    }
+                }
+            )
+        } else {
+            pendingDeleteRecordId = null
         }
     }
 
     if (showSecurityDialog) {
         SecuritySettingsDialog(
             onDismiss = { showSecurityDialog = false },
-            onSave = { mainPin, verifyPin ->
-                saveAdminSecurityPins(context, mainPin, verifyPin)
+            onSavePin = { newPin ->
+                saveAdminMainPin(context, newPin)
                 showSecurityDialog = false
-                infoDialog = "Security Saved" to "Admin PIN settings were updated locally."
+                infoDialog = "Security Saved" to "Admin PIN was updated successfully."
+            },
+            onSavePassword = { newPassword ->
+                saveAdminPassword(context, newPassword)
+                showSecurityDialog = false
+                infoDialog = "Security Saved" to "Admin password was updated successfully."
             }
         )
     }
@@ -378,10 +645,10 @@ private fun AdminRightContent(
     summary: FinanceSummary,
     totalRecords: Int,
     dateString: String,
-    onOpenRecords: () -> Unit,
     onOpenReports: () -> Unit,
     onOpenCleanup: () -> Unit,
-    onOpenSettings: () -> Unit,
+    onOpenDeleteInput: () -> Unit,
+    onOpenResetMonth: () -> Unit,
     onManageAccounts: () -> Unit,
     onCreateUser: () -> Unit,
     onResetUserPin: () -> Unit,
@@ -414,7 +681,7 @@ private fun AdminRightContent(
             )
             AdminActionTile(
                 title = "Create New User",
-                body = "Add local user profiles with first name, last name, username, and PIN.",
+                body = "Add local restaurant accounts with restaurant name, owner name, and PIN.",
                 icon = Icons.Filled.PersonAdd,
                 onClick = onCreateUser,
                 modifier = Modifier.weight(1f)
@@ -454,22 +721,298 @@ private fun AdminRightContent(
 
         Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             AdminActionTile(
-                title = "App Settings",
-                body = "Configure app preferences, restaurant profile, and behavior defaults.",
-                icon = Icons.Filled.Settings,
-                onClick = onOpenSettings,
+                title = "Delete Input",
+                body = "Select a restaurant, pick a date, and remove one wrong saved financial entry.",
+                icon = Icons.Filled.Delete,
+                onClick = onOpenDeleteInput,
                 modifier = Modifier.weight(1f)
             )
             AdminActionTile(
-                title = "Records Ledger",
-                body = "Open detailed records list to review, edit, or delete entries.",
-                icon = Icons.Filled.ReceiptLong,
-                onClick = onOpenRecords,
+                title = "Reset Month",
+                body = "Reset all records for one selected restaurant for one selected month and year only.",
+                icon = Icons.Filled.PowerSettingsNew,
+                onClick = onOpenResetMonth,
                 modifier = Modifier.weight(1f)
             )
             Spacer(modifier = Modifier.weight(1f))
         }
     }
+}
+
+@Composable
+private fun ResetMonthRestaurantDialog(
+    users: List<AdminManagedUser>,
+    onDismiss: () -> Unit,
+    onSelectUser: (AdminManagedUser) -> Unit
+) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = AdminBronzeMid,
+        titleContentColor = AdminBronzeGold,
+        textContentColor = AdminSubText,
+        title = { Text("Reset Month", fontWeight = FontWeight.Bold) },
+        text = {
+            if (users.isEmpty()) {
+                Text("No restaurant accounts are available.")
+            } else {
+                LazyColumn(modifier = Modifier.height(260.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    items(users, key = { it.id }) { user ->
+                        Card(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable { onSelectUser(user) },
+                            colors = CardDefaults.cardColors(containerColor = AdminCardBg),
+                            border = BorderStroke(1.dp, AdminBronzeBorder),
+                            shape = RoundedCornerShape(12.dp)
+                        ) {
+                            Column(modifier = Modifier.padding(10.dp)) {
+                                Text(user.restaurantName, color = AdminBronzeGold, fontWeight = FontWeight.Bold)
+                                Text(if (user.ownerName.isBlank()) "No username available" else "User: ${user.ownerName}", color = AdminSubText, fontSize = 12.sp)
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = onDismiss) { Text("Close", color = AdminBronzeGold) }
+        }
+    )
+}
+
+@Composable
+private fun ResetMonthSelectionDialog(
+    user: AdminManagedUser,
+    monthInput: String,
+    yearInput: String,
+    errorText: String?,
+    onMonthChange: (String) -> Unit,
+    onYearChange: (String) -> Unit,
+    onDismiss: () -> Unit,
+    onContinue: () -> Unit
+) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = AdminBronzeMid,
+        titleContentColor = AdminBronzeGold,
+        textContentColor = AdminSubText,
+        title = { Text("Reset Month", fontWeight = FontWeight.Bold) },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text("Restaurant: ${user.restaurantName}")
+                Text(if (user.ownerName.isBlank()) "User: Not set" else "User: ${user.ownerName}")
+                OutlinedTextField(
+                    value = monthInput,
+                    onValueChange = onMonthChange,
+                    label = { Text("Month (1-12)") },
+                    singleLine = true,
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number)
+                )
+                OutlinedTextField(
+                    value = yearInput,
+                    onValueChange = onYearChange,
+                    label = { Text("Year") },
+                    singleLine = true,
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number)
+                )
+                errorText?.let { Text(it, color = AdminLogoutRed, fontSize = 12.sp) }
+            }
+        },
+        confirmButton = {
+            Button(onClick = onContinue) { Text("Continue") }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text("Cancel", color = AdminBronzeGold) }
+        }
+    )
+}
+
+@Composable
+private fun ResetMonthConfirmationDialog(
+    user: AdminManagedUser,
+    month: YearMonth,
+    onDismiss: () -> Unit,
+    onBack: () -> Unit,
+    onContinue: () -> Unit,
+    showFinalConfirmation: Boolean,
+    onFinalConfirm: () -> Unit
+) {
+    if (showFinalConfirmation) {
+        AlertDialog(
+            onDismissRequest = onDismiss,
+            containerColor = AdminBronzeMid,
+            titleContentColor = AdminBronzeGold,
+            textContentColor = AdminSubText,
+            title = { Text("Final Warning", fontWeight = FontWeight.Bold) },
+            text = {
+                Text("This will permanently remove all financial records for ${month.format(AdminMonthFormatter)} for ${user.restaurantName} only. This cannot be undone.")
+            },
+            confirmButton = {
+                Button(onClick = onFinalConfirm) { Text("Confirm Reset") }
+            },
+            dismissButton = {
+                TextButton(onClick = onBack) { Text("Back", color = AdminBronzeGold) }
+            }
+        )
+    } else {
+        AlertDialog(
+            onDismissRequest = onDismiss,
+            containerColor = AdminBronzeMid,
+            titleContentColor = AdminBronzeGold,
+            textContentColor = AdminSubText,
+            title = { Text("Reset Month", fontWeight = FontWeight.Bold) },
+            text = {
+                Text("Reset all records for ${month.format(AdminMonthFormatter)} for this restaurant?")
+            },
+            confirmButton = {
+                Button(onClick = onContinue) { Text("Continue") }
+            },
+            dismissButton = {
+                TextButton(onClick = onBack) { Text("Back", color = AdminBronzeGold) }
+            }
+        )
+    }
+}
+
+@Composable
+private fun DeleteInputRestaurantDialog(
+    users: List<AdminManagedUser>,
+    onDismiss: () -> Unit,
+    onSelectUser: (AdminManagedUser) -> Unit
+) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = AdminBronzeMid,
+        titleContentColor = AdminBronzeGold,
+        textContentColor = AdminSubText,
+        title = { Text("Delete Input", fontWeight = FontWeight.Bold) },
+        text = {
+            if (users.isEmpty()) {
+                Text("No restaurant accounts are available.")
+            } else {
+                LazyColumn(modifier = Modifier.height(260.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    items(users, key = { it.id }) { user ->
+                        Card(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable { onSelectUser(user) },
+                            colors = CardDefaults.cardColors(containerColor = AdminCardBg),
+                            border = BorderStroke(1.dp, AdminBronzeBorder),
+                            shape = RoundedCornerShape(12.dp)
+                        ) {
+                            Column(modifier = Modifier.padding(10.dp)) {
+                                Text(user.restaurantName, color = AdminBronzeGold, fontWeight = FontWeight.Bold)
+                                Text(if (user.ownerName.isBlank()) "No username available" else "User: ${user.ownerName}", color = AdminSubText, fontSize = 12.sp)
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = onDismiss) { Text("Close", color = AdminBronzeGold) }
+        }
+    )
+}
+
+@Composable
+private fun DeleteInputDateDialog(
+    user: AdminManagedUser,
+    dateText: String,
+    errorText: String?,
+    onDateChange: (String) -> Unit,
+    onDismiss: () -> Unit,
+    onContinue: () -> Unit
+) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = AdminBronzeMid,
+        titleContentColor = AdminBronzeGold,
+        textContentColor = AdminSubText,
+        title = { Text("Delete Input", fontWeight = FontWeight.Bold) },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text("Restaurant: ${user.restaurantName}")
+                Text(if (user.ownerName.isBlank()) "User: Not set" else "User: ${user.ownerName}")
+                OutlinedTextField(
+                    value = dateText,
+                    onValueChange = onDateChange,
+                    label = { Text("Date (YYYY-MM-DD)") },
+                    singleLine = true
+                )
+                errorText?.let { Text(it, color = AdminLogoutRed, fontSize = 12.sp) }
+            }
+        },
+        confirmButton = {
+            Button(onClick = onContinue) { Text("Continue") }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text("Cancel", color = AdminBronzeGold) }
+        }
+    )
+}
+
+@Composable
+private fun DeleteInputRecordsDialog(
+    user: AdminManagedUser,
+    targetDate: LocalDate,
+    records: List<FinanceRecord>,
+    onDismiss: () -> Unit,
+    onChangeDate: () -> Unit,
+    onDeleteRecord: (FinanceRecord) -> Unit
+) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = AdminBronzeMid,
+        titleContentColor = AdminBronzeGold,
+        textContentColor = AdminSubText,
+        title = { Text("Delete Input", fontWeight = FontWeight.Bold) },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text("Restaurant: ${user.restaurantName}")
+                Text("Date: $targetDate")
+                if (records.isEmpty()) {
+                    Text("No saved entries were found for this restaurant on that date.")
+                } else {
+                    LazyColumn(modifier = Modifier.height(320.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        items(records, key = { it.id }) { record ->
+                            Card(
+                                colors = CardDefaults.cardColors(containerColor = AdminCardBg),
+                                border = BorderStroke(1.dp, AdminBronzeBorder),
+                                shape = RoundedCornerShape(12.dp)
+                            ) {
+                                Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    Text(
+                                        "${record.kind.name} • ${record.amount}",
+                                        color = AdminBronzeGold,
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                    Text("Title: ${record.title}", color = AdminSubText, fontSize = 12.sp)
+                                    Text("Category: ${record.category}", color = AdminSubText, fontSize = 12.sp)
+                                    Text(
+                                        "Payment: ${record.paymentMethod?.name ?: "Cash"} • Time: ${record.createdAt.toLocalTime()}",
+                                        color = AdminSubText,
+                                        fontSize = 12.sp
+                                    )
+                                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                                        Button(onClick = { onDeleteRecord(record) }) {
+                                            Text("Delete")
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = onChangeDate) { Text("Change Date", color = AdminBronzeGold) }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text("Close", color = AdminBronzeGold) }
+        }
+    )
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -524,10 +1067,13 @@ private fun AdminMetricCardSmall(title: String, value: String, modifier: Modifie
 }
 
 @Composable
-private fun CreateUserDialog(onDismiss: () -> Unit, onSave: (AdminManagedUser) -> Unit) {
-    var firstName by remember { mutableStateOf("") }
-    var lastName by remember { mutableStateOf("") }
-    var username by remember { mutableStateOf("") }
+private fun CreateUserDialog(
+    existingPins: Set<String>,
+    onDismiss: () -> Unit,
+    onSave: (AdminManagedUser) -> Unit
+) {
+    var restaurantName by remember { mutableStateOf("") }
+    var ownerName by remember { mutableStateOf("") }
     var pin by remember { mutableStateOf("") }
     var confirmPin by remember { mutableStateOf("") }
     var formError by remember { mutableStateOf<String?>(null) }
@@ -540,20 +1086,19 @@ private fun CreateUserDialog(onDismiss: () -> Unit, onSave: (AdminManagedUser) -
         title = { Text("Create New User", fontWeight = FontWeight.Bold) },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                OutlinedTextField(value = firstName, onValueChange = { firstName = it }, label = { Text("First Name") }, singleLine = true)
-                OutlinedTextField(value = lastName, onValueChange = { lastName = it }, label = { Text("Last Name") }, singleLine = true)
-                OutlinedTextField(value = username, onValueChange = { username = it }, label = { Text("Username") }, singleLine = true)
+                OutlinedTextField(value = restaurantName, onValueChange = { restaurantName = it }, label = { Text("Restaurant Name") }, singleLine = true)
+                OutlinedTextField(value = ownerName, onValueChange = { ownerName = it }, label = { Text("Restaurant Owner Name") }, singleLine = true)
                 OutlinedTextField(
                     value = pin,
                     onValueChange = { pin = it.filter { ch -> ch.isDigit() }.take(5) },
-                    label = { Text("PIN") },
+                    label = { Text("Login PIN") },
                     singleLine = true,
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword)
                 )
                 OutlinedTextField(
                     value = confirmPin,
                     onValueChange = { confirmPin = it.filter { ch -> ch.isDigit() }.take(5) },
-                    label = { Text("Confirm PIN") },
+                    label = { Text("Confirm Login PIN") },
                     singleLine = true,
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword)
                 )
@@ -563,21 +1108,19 @@ private fun CreateUserDialog(onDismiss: () -> Unit, onSave: (AdminManagedUser) -
         confirmButton = {
             Button(
                 onClick = {
-                    val safeFirstName = firstName.trim()
-                    val safeLastName = lastName.trim()
-                    val safeUsername = username.trim()
+                    val safeRestaurantName = restaurantName.trim()
+                    val safeOwnerName = ownerName.trim()
                     when {
-                        safeFirstName.isBlank() -> formError = "First name is required."
-                        safeLastName.isBlank() -> formError = "Last name is required."
-                        safeUsername.isBlank() -> formError = "Username is required."
+                        safeRestaurantName.isBlank() -> formError = "Restaurant name is required."
+                        safeOwnerName.isBlank() -> formError = "Restaurant owner name is required."
                         pin.length < 4 -> formError = "PIN must be at least 4 digits."
+                        existingPins.contains(pin) -> formError = "PIN is already used by another account."
                         pin != confirmPin -> formError = "PIN and confirm PIN must match."
                         else -> onSave(
                             AdminManagedUser(
                                 id = System.currentTimeMillis(),
-                                firstName = safeFirstName,
-                                lastName = safeLastName,
-                                username = safeUsername,
+                                restaurantName = safeRestaurantName,
+                                ownerName = safeOwnerName,
                                 pin = pin
                             )
                         )
@@ -628,8 +1171,9 @@ private fun UserSelectionDialog(
                             shape = RoundedCornerShape(12.dp)
                         ) {
                             Column(modifier = Modifier.padding(10.dp)) {
-                                Text(user.fullName, color = AdminBronzeGold, fontWeight = FontWeight.Bold)
-                                Text("@${user.username}", color = AdminSubText, fontSize = 12.sp)
+                                Text(user.restaurantName, color = AdminBronzeGold, fontWeight = FontWeight.Bold)
+                                val secondaryLabel = if (user.ownerName.isBlank()) "No username available" else "User: ${user.ownerName}"
+                                Text(secondaryLabel, color = AdminSubText, fontSize = 12.sp)
                             }
                         }
                     }
@@ -649,6 +1193,7 @@ private fun UserDetailDialog(
     user: AdminManagedUser,
     mode: UserSelectionMode,
     onDismiss: () -> Unit,
+    onDeleteUser: (() -> Unit)?,
     onSavePin: (String) -> Unit
 ) {
     var editablePin by remember(user.id) { mutableStateOf(user.pin) }
@@ -661,38 +1206,48 @@ private fun UserDetailDialog(
         textContentColor = AdminSubText,
         title = {
             Text(
-                text = if (mode == UserSelectionMode.Manage) "User Profile" else "Reset User PIN",
+                text = if (mode == UserSelectionMode.Manage) "Restaurant Account" else "Reset User PIN",
                 fontWeight = FontWeight.Bold
             )
         },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text("Full Name: ${user.fullName}")
-                Text("Username: ${user.username}")
-                OutlinedTextField(
-                    value = editablePin,
-                    onValueChange = {
-                        editablePin = it.filter { ch -> ch.isDigit() }.take(5)
-                        pinError = null
-                    },
-                    label = { Text("PIN") },
-                    singleLine = true,
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword)
-                )
-                pinError?.let { Text(it, color = AdminLogoutRed, fontSize = 12.sp) }
+                Text("Restaurant: ${user.restaurantName}")
+                Text(if (user.ownerName.isBlank()) "User: Not set" else "User: ${user.ownerName}")
+                if (mode == UserSelectionMode.ResetPin) {
+                    OutlinedTextField(
+                        value = editablePin,
+                        onValueChange = {
+                            editablePin = it.filter { ch -> ch.isDigit() }.take(5)
+                            pinError = null
+                        },
+                        label = { Text("Login PIN") },
+                        singleLine = true,
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword)
+                    )
+                    pinError?.let { Text(it, color = AdminLogoutRed, fontSize = 12.sp) }
+                } else {
+                    Text("Delete this account to remove restaurant access from the active user list.")
+                }
             }
         },
         confirmButton = {
-            Button(
-                onClick = {
-                    if (editablePin.length < 4) {
-                        pinError = "PIN must be at least 4 digits."
-                    } else {
-                        onSavePin(editablePin)
+            if (mode == UserSelectionMode.ResetPin) {
+                Button(
+                    onClick = {
+                        if (editablePin.length < 4) {
+                            pinError = "PIN must be at least 4 digits."
+                        } else {
+                            onSavePin(editablePin)
+                        }
                     }
+                ) {
+                    Text("Save PIN")
                 }
-            ) {
-                Text("Save PIN")
+            } else {
+                Button(onClick = { onDeleteUser?.invoke() }) {
+                    Text("Delete Account")
+                }
             }
         },
         dismissButton = {
@@ -706,12 +1261,15 @@ private fun UserDetailDialog(
 @Composable
 private fun SecuritySettingsDialog(
     onDismiss: () -> Unit,
-    onSave: (String, String) -> Unit
+    onSavePin: (String) -> Unit,
+    onSavePassword: (String) -> Unit
 ) {
     val context = LocalContext.current
-    var mainPin by remember { mutableStateOf(loadAdminMainPin(context)) }
-    var verifyPin by remember { mutableStateOf(loadAdminPassword(context)) }
-    var confirmVerifyPin by remember { mutableStateOf(loadAdminPassword(context)) }
+    var mode by remember { mutableStateOf(AdminSecurityMode.Overview) }
+    var mainPin by remember { mutableStateOf("") }
+    var confirmPin by remember { mutableStateOf("") }
+    var adminPassword by remember { mutableStateOf("") }
+    var confirmPassword by remember { mutableStateOf("") }
     var securityError by remember { mutableStateOf<String?>(null) }
 
     AlertDialog(
@@ -719,62 +1277,162 @@ private fun SecuritySettingsDialog(
         containerColor = AdminBronzeMid,
         titleContentColor = AdminBronzeGold,
         textContentColor = AdminSubText,
-        title = { Text("Security", fontWeight = FontWeight.Bold) },
+        title = {
+            Text(
+                when (mode) {
+                    AdminSecurityMode.Overview -> "Security"
+                    AdminSecurityMode.ResetPin -> "Reset Admin PIN"
+                    AdminSecurityMode.ResetPassword -> "Reset Admin Password"
+                },
+                fontWeight = FontWeight.Bold
+            )
+        },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text("Admin PIN and admin password are stored locally.")
-                OutlinedTextField(
-                    value = mainPin,
-                    onValueChange = {
-                        mainPin = it.filter { ch -> ch.isDigit() }.take(5)
-                        securityError = null
-                    },
-                    label = { Text("Admin PIN") },
-                    singleLine = true,
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword)
-                )
-                OutlinedTextField(
-                    value = verifyPin,
-                    onValueChange = {
-                            verifyPin = it
-                        securityError = null
-                    },
-                        label = { Text("Admin Password") },
-                    singleLine = true,
-                        visualTransformation = PasswordVisualTransformation(),
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password)
-                )
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                when (mode) {
+                    AdminSecurityMode.Overview -> {
+                        Text("Admin-only security settings.")
+                        Card(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable {
+                                    mode = AdminSecurityMode.ResetPin
+                                    securityError = null
+                                    mainPin = ""
+                                    confirmPin = ""
+                                },
+                            colors = CardDefaults.cardColors(containerColor = AdminCardBg),
+                            border = BorderStroke(1.dp, AdminBronzeBorder),
+                            shape = RoundedCornerShape(12.dp)
+                        ) {
+                            Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                Text("Reset Admin PIN", color = AdminBronzeGold, fontWeight = FontWeight.Bold)
+                                Text("Create a new admin login PIN and confirm it before saving.", color = AdminSubText, fontSize = 12.sp)
+                            }
+                        }
+                        Card(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable {
+                                    mode = AdminSecurityMode.ResetPassword
+                                    securityError = null
+                                    adminPassword = ""
+                                    confirmPassword = ""
+                                },
+                            colors = CardDefaults.cardColors(containerColor = AdminCardBg),
+                            border = BorderStroke(1.dp, AdminBronzeBorder),
+                            shape = RoundedCornerShape(12.dp)
+                        ) {
+                            Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                Text("Reset Admin Password", color = AdminBronzeGold, fontWeight = FontWeight.Bold)
+                                Text("Set the second-step admin password using letters, numbers, and symbols.", color = AdminSubText, fontSize = 12.sp)
+                            }
+                        }
+                    }
+
+                    AdminSecurityMode.ResetPin -> {
+                        Text("Enter a new admin PIN, then confirm it.")
                         OutlinedTextField(
-                            value = confirmVerifyPin,
+                            value = mainPin,
                             onValueChange = {
-                                confirmVerifyPin = it
+                                mainPin = it.filter { ch -> ch.isDigit() }.take(5)
                                 securityError = null
                             },
-                            label = { Text("Confirm Admin Password") },
+                            label = { Text("New PIN") },
+                            singleLine = true,
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword)
+                        )
+                        OutlinedTextField(
+                            value = confirmPin,
+                            onValueChange = {
+                                confirmPin = it.filter { ch -> ch.isDigit() }.take(5)
+                                securityError = null
+                            },
+                            label = { Text("Confirm PIN") },
+                            singleLine = true,
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword)
+                        )
+                    }
+
+                    AdminSecurityMode.ResetPassword -> {
+                        Text("Set a new admin password. Letters, numbers, and symbols are supported.")
+                        OutlinedTextField(
+                            value = adminPassword,
+                            onValueChange = {
+                                adminPassword = it.take(32)
+                                securityError = null
+                            },
+                            label = { Text("New Password") },
                             singleLine = true,
                             visualTransformation = PasswordVisualTransformation(),
                             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password)
                         )
+                        OutlinedTextField(
+                            value = confirmPassword,
+                            onValueChange = {
+                                confirmPassword = it.take(32)
+                                securityError = null
+                            },
+                            label = { Text("Confirm Password") },
+                            singleLine = true,
+                            visualTransformation = PasswordVisualTransformation(),
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password)
+                        )
+                    }
+                }
+
                 securityError?.let { Text(it, color = AdminLogoutRed, fontSize = 12.sp) }
             }
         },
         confirmButton = {
-            Button(
-                onClick = {
-                    when {
-                        mainPin.length < 4 -> securityError = "Admin PIN must be at least 4 digits."
-                            verifyPin.length < 4 -> securityError = "Admin password must be at least 4 characters."
-                            verifyPin != confirmVerifyPin -> securityError = "Admin password values do not match."
-                        else -> onSave(mainPin, verifyPin)
+            when (mode) {
+                AdminSecurityMode.Overview -> {
+                    TextButton(onClick = onDismiss) {
+                        Text("Close", color = AdminBronzeGold)
                     }
                 }
-            ) {
-                Text("Save")
+
+                AdminSecurityMode.ResetPin -> {
+                    Button(
+                        onClick = {
+                            when {
+                                mainPin.length < 4 -> securityError = "Admin PIN must be at least 4 digits."
+                                mainPin != confirmPin -> securityError = "PIN values do not match."
+                                else -> onSavePin(mainPin)
+                            }
+                        }
+                    ) {
+                        Text("Save")
+                    }
+                }
+
+                AdminSecurityMode.ResetPassword -> {
+                    Button(
+                        onClick = {
+                            when {
+                                adminPassword.length < 4 -> securityError = "Admin password must be at least 4 characters."
+                                adminPassword != confirmPassword -> securityError = "Password values do not match."
+                                else -> onSavePassword(adminPassword)
+                            }
+                        }
+                    ) {
+                        Text("Save")
+                    }
+                }
             }
         },
         dismissButton = {
-            TextButton(onClick = onDismiss) {
-                Text("Cancel", color = AdminBronzeGold)
+            TextButton(
+                onClick = {
+                    if (mode == AdminSecurityMode.Overview) {
+                        onDismiss()
+                    } else {
+                        mode = AdminSecurityMode.Overview
+                        securityError = null
+                    }
+                }
+            ) {
+                Text(if (mode == AdminSecurityMode.Overview) "Cancel" else "Back", color = AdminBronzeGold)
             }
         }
     )

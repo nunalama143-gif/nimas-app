@@ -6,6 +6,7 @@ import androidx.room.PrimaryKey
 @Entity(tableName = "finance_records")
 data class FinanceRecordEntity(
     @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val userId: Int = 1,
     val kind: String,
     val paymentMethod: String?,
     val amount: String,

@@ -52,20 +52,21 @@ fun SplashScreen(onFinished: () -> Unit) {
                     )
                 )
             )
-            .alpha(alpha),
-        contentAlignment = Alignment.Center
+            .alpha(alpha)
     ) {
         Column(
             horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.Center,
-            modifier = Modifier.padding(horizontal = 24.dp)
+            verticalArrangement = Arrangement.Top,
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(horizontal = 24.dp, vertical = 20.dp)
         ) {
             PremiumAssetImage(
                 resId = R.drawable.splash_nima,
                 contentDescription = "Nima splash artwork",
                 modifier = Modifier
-                    .fillMaxWidth(0.78f)
-                    .height(340.dp),
+                    .fillMaxWidth(0.86f)
+                    .height(360.dp),
                 contentScale = ContentScale.Fit,
                 cornerRadiusDp = 30
             )
@@ -82,7 +83,7 @@ fun SplashScreen(onFinished: () -> Unit) {
                 style = MaterialTheme.typography.bodyLarge,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
-            Spacer(modifier = Modifier.height(24.dp))
+            Spacer(modifier = Modifier.height(16.dp))
             CircularProgressIndicator(color = MaterialTheme.colorScheme.primary)
         }
     }

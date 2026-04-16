@@ -8,8 +8,10 @@ import androidx.compose.material3.windowsizeclass.WindowSizeClass
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -20,6 +22,7 @@ import com.nimasapp.data.NimasRepository
 import com.nimasapp.data.local.NimasDatabase
 import com.nimasapp.ui.navigation.AdminDashboardRoute
 import com.nimasapp.ui.navigation.AdminDashboardScreen
+import com.nimasapp.ui.navigation.AdminManagedUser
 import com.nimasapp.ui.navigation.PendingCleanupRoute
 import com.nimasapp.ui.navigation.PendingCleanupScreen
 import com.nimasapp.ui.navigation.ReportsRoute
@@ -40,7 +43,21 @@ import com.nimasapp.ui.navigation.RecordsScreen
 import com.nimasapp.ui.navigation.SplashRoute
 import com.nimasapp.ui.navigation.SplashScreen
 import com.nimasapp.ui.theme.NimasAppTheme
+import java.time.Duration
+import java.time.LocalDateTime
+import java.time.YearMonth
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+
+private fun settingsSlotForUserId(userId: Long?): Int {
+    if (userId == null) return 1
+    val mixed = (userId xor (userId ushr 32)).toInt() and Int.MAX_VALUE
+    return mixed.coerceAtLeast(1)
+}
+
+private fun recordsForUser(records: List<FinanceRecord>, userId: Int): List<FinanceRecord> {
+    return records.filter { it.userId == userId }
+}
 
 @Composable
 fun NimasApp(windowSizeClass: WindowSizeClass) {
@@ -51,16 +68,38 @@ fun NimasApp(windowSizeClass: WindowSizeClass) {
         val db = NimasDatabase.getInstance(context)
         NimasRepository(db.financeRecordDao(), db.restaurantSettingsDao())
     }
+    var activeUser by remember { mutableStateOf<AdminManagedUser?>(null) }
+    val activeUserId = settingsSlotForUserId(activeUser?.id)
+    var activeMonth by remember { mutableStateOf(YearMonth.now()) }
 
     val records by repository.recordsFlow.collectAsStateWithLifecycle(initialValue = emptyList())
-    val settings by repository.settingsFlow.collectAsStateWithLifecycle(initialValue = RestaurantSettings())
-    val financeSummary = calculateFinanceSummary(records)
+    val activeRecords = recordsForUser(records, activeUserId)
+    val settings by repository.settingsFlow(activeUserId).collectAsStateWithLifecycle(initialValue = RestaurantSettings())
+    val financeSummary = calculateFinanceSummary(activeRecords, month = activeMonth)
+    val adminFinanceSummary = calculateFinanceSummary(records, month = activeMonth)
 
     LaunchedEffect(Unit) {
-        repository.seedIfEmpty()
+        while (true) {
+            val now = LocalDateTime.now()
+            val nextMonthStart = now
+                .withDayOfMonth(1)
+                .plusMonths(1)
+                .toLocalDate()
+                .atStartOfDay()
+            val millisUntilNextMonth = Duration.between(now, nextMonthStart)
+                .toMillis()
+                .coerceAtLeast(1_000L)
+            delay(millisUntilNextMonth)
+            activeMonth = YearMonth.now()
+        }
+    }
+
+    LaunchedEffect(activeUserId, activeUser) {
+        repository.ensureSettingsForUser(activeUserId, activeUser)
     }
 
     val goToLogin: () -> Unit = {
+        activeUser = null
         navController.navigate(LoginRoute) {
             popUpTo(navController.graph.startDestinationId) { inclusive = true }
             launchSingleTop = true
@@ -88,7 +127,8 @@ fun NimasApp(windowSizeClass: WindowSizeClass) {
                     }
                     composable(LoginRoute) {
                         LoginScreen(
-                            onUserLoginSuccess = {
+                            onUserLoginSuccess = { managedUser ->
+                                activeUser = managedUser
                                 navController.navigate(DashboardRoute) {
                                     popUpTo(LoginRoute) { inclusive = true }
                                 }
@@ -103,8 +143,10 @@ fun NimasApp(windowSizeClass: WindowSizeClass) {
                     composable(DashboardRoute) {
                         DashboardScreen(
                             modifier = Modifier.fillMaxSize(),
+                            records = activeRecords,
                             summary = financeSummary,
                             settings = settings,
+                            activeUser = activeUser,
                             onLogout = goToLogin,
                             onOpenRecords = {
                                 navController.navigate(RecordsRoute)
@@ -123,18 +165,17 @@ fun NimasApp(windowSizeClass: WindowSizeClass) {
                             },
                             onSaveRecord = { record ->
                                 coroutineScope.launch {
-                                    if (record.id > 0L) repository.updateRecord(record) else repository.insertRecord(record)
+                                    val scopedRecord = record.copy(userId = activeUserId)
+                                    if (scopedRecord.id > 0L) repository.updateRecord(scopedRecord) else repository.insertRecord(scopedRecord)
                                 }
                             }
                         )
                     }
                     composable(AdminDashboardRoute) {
                         AdminDashboardScreen(
-                            summary = financeSummary,
+                            summary = adminFinanceSummary,
                             totalRecords = records.size,
-                            onOpenRecords = {
-                                navController.navigate(RecordsRoute)
-                            },
+                            records = records,
                             onOpenReports = {
                                 navController.navigate(ReportsRoute)
                             },
@@ -144,17 +185,28 @@ fun NimasApp(windowSizeClass: WindowSizeClass) {
                             onOpenSettings = {
                                 navController.navigate(SettingsRoute)
                             },
+                            onDeleteRecord = { id ->
+                                coroutineScope.launch {
+                                    repository.deleteRecord(id)
+                                }
+                            },
+                            onResetMonth = { userId, month ->
+                                coroutineScope.launch {
+                                    repository.resetRecordsForMonth(userId, month)
+                                }
+                            },
                             onLogout = goToLogin,
                             modifier = Modifier.fillMaxSize()
                         )
                     }
                     composable(RecordsRoute) {
                         RecordsScreen(
-                            records = records,
+                            records = activeRecords,
                             onBack = { navController.popBackStack() },
                             onSaveRecord = { record ->
                                 coroutineScope.launch {
-                                    if (record.id > 0L) repository.updateRecord(record) else repository.insertRecord(record)
+                                    val scopedRecord = record.copy(userId = activeUserId)
+                                    if (scopedRecord.id > 0L) repository.updateRecord(scopedRecord) else repository.insertRecord(scopedRecord)
                                 }
                             },
                             onDeleteRecord = { id ->
@@ -167,17 +219,19 @@ fun NimasApp(windowSizeClass: WindowSizeClass) {
                     }
                     composable(PendingCleanupRoute) {
                         PendingCleanupScreen(
+                            records = activeRecords,
                             onBack = { navController.popBackStack() },
                             modifier = Modifier.fillMaxSize()
                         )
                     }
                     composable(ExpensesRoute) {
                         ExpensesScreen(
-                            records = records,
+                            records = activeRecords,
                             onBack = { navController.popBackStack() },
                             onSaveExpense = { expense ->
                                 coroutineScope.launch {
-                                    if (expense.id > 0L) repository.updateRecord(expense) else repository.insertRecord(expense)
+                                    val scopedExpense = expense.copy(userId = activeUserId)
+                                    if (scopedExpense.id > 0L) repository.updateRecord(scopedExpense) else repository.insertRecord(scopedExpense)
                                 }
                             },
                             onDeleteExpense = { id ->
@@ -191,7 +245,7 @@ fun NimasApp(windowSizeClass: WindowSizeClass) {
                     composable(ReportsRoute) {
                         ReportsScreen(
                             summary = financeSummary,
-                            records = records,
+                            records = activeRecords,
                             onBack = { navController.popBackStack() },
                             modifier = Modifier.fillMaxSize()
                         )
@@ -202,7 +256,7 @@ fun NimasApp(windowSizeClass: WindowSizeClass) {
                             onBack = { navController.popBackStack() },
                             onSettingsChange = { updatedSettings ->
                                 coroutineScope.launch {
-                                    repository.saveSettings(updatedSettings)
+                                    repository.saveSettings(activeUserId, updatedSettings)
                                 }
                             },
                             modifier = Modifier.fillMaxSize()

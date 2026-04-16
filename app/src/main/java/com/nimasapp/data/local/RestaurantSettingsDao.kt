@@ -8,11 +8,11 @@ import kotlinx.coroutines.flow.Flow
 
 @Dao
 interface RestaurantSettingsDao {
-    @Query("SELECT * FROM restaurant_settings WHERE id = 1")
-    fun observe(): Flow<RestaurantSettingsEntity?>
+    @Query("SELECT * FROM restaurant_settings WHERE id = :userId")
+    fun observe(userId: Int): Flow<RestaurantSettingsEntity?>
 
-    @Query("SELECT * FROM restaurant_settings WHERE id = 1")
-    suspend fun getOnce(): RestaurantSettingsEntity?
+    @Query("SELECT * FROM restaurant_settings WHERE id = :userId")
+    suspend fun getOnce(userId: Int): RestaurantSettingsEntity?
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsert(settings: RestaurantSettingsEntity)

@@ -18,6 +18,7 @@ enum class PaymentMethod {
 
 data class FinanceRecord(
     val id: Long,
+    val userId: Int = 1,
     val kind: RecordKind,
     val paymentMethod: PaymentMethod?,
     val amount: String,
@@ -48,11 +49,15 @@ fun RestaurantSettings.compressionQualityInt(): Int {
 data class FinanceSummary(
     val todaySales: Double,
     val todayExpenses: Double,
+    val monthCashIncome: Double,
+    val monthCardIncome: Double,
     val cashSales: Double,
     val cardSales: Double,
     val otherIncome: Double,
     val cashExpenses: Double,
     val cardExpenses: Double,
+    val cashPayouts: Double,
+    val cardPayouts: Double,
     val remainingCash: Double,
     val remainingCard: Double,
     val totalSales: Double,
@@ -75,73 +80,104 @@ fun calculateFinanceSummary(
     records: List<FinanceRecord>,
     month: YearMonth = YearMonth.now()
 ): FinanceSummary {
-    val monthRecords = records.filter { YearMonth.from(it.createdAt) == month }
     val today = LocalDate.now()
+    var todaySales = 0.0
+    var todayExpenses = 0.0
+    var monthCashIncome = 0.0
+    var monthCardIncome = 0.0
+    var cashSales = 0.0
+    var cardSales = 0.0
+    var otherIncome = 0.0
+    var cashExpenses = 0.0
+    var cardExpenses = 0.0
+    var cashPayouts = 0.0
+    var cardPayouts = 0.0
+    var totalPayouts = 0.0
+    var monthRecordCount = 0
 
-    val todaySales = records
-        .filter { it.kind == RecordKind.Sale && it.createdAt.toLocalDate() == today }
-        .sumOf { it.numericAmount() }
+    records.forEach { record ->
+        val amount = record.numericAmount()
+        val recordDate = record.createdAt.toLocalDate()
 
-    val todayExpenses = records
-        .filter { it.kind == RecordKind.Expense && it.createdAt.toLocalDate() == today }
-        .sumOf { it.numericAmount() }
+        if (recordDate == today) {
+            when (record.kind) {
+                RecordKind.Sale -> todaySales += amount
+                RecordKind.Expense -> todayExpenses += amount
+                else -> Unit
+            }
+        }
 
-    val cashSales = monthRecords
-        .filter { it.kind == RecordKind.Sale && it.paymentMethod == PaymentMethod.Cash }
-        .sumOf { it.numericAmount() }
+        if (YearMonth.from(record.createdAt) != month) return@forEach
+        monthRecordCount += 1
 
-    val cardSales = monthRecords
-        .filter { it.kind == RecordKind.Sale && it.paymentMethod == PaymentMethod.Card }
-        .sumOf { it.numericAmount() }
-
-    val otherIncome = monthRecords
-        .filter { it.kind == RecordKind.OtherIncome }
-        .sumOf { it.numericAmount() }
-
-    val cashExpenses = monthRecords
-        .filter { it.kind == RecordKind.Expense && it.paymentMethod == PaymentMethod.Cash }
-        .sumOf { it.numericAmount() }
-
-    val cardExpenses = monthRecords
-        .filter { it.kind == RecordKind.Expense && it.paymentMethod == PaymentMethod.Card }
-        .sumOf { it.numericAmount() }
-
-    val totalPayouts = monthRecords
-        .filter { it.kind == RecordKind.Payout }
-        .sumOf { it.numericAmount() }
+        when (record.kind) {
+            RecordKind.Sale -> {
+                when (record.paymentMethod) {
+                    PaymentMethod.Cash -> {
+                        cashSales += amount
+                        monthCashIncome += amount
+                    }
+                    PaymentMethod.Card -> {
+                        cardSales += amount
+                        monthCardIncome += amount
+                    }
+                    null -> {
+                        cashSales += amount
+                        monthCashIncome += amount
+                    }
+                }
+            }
+            RecordKind.Expense -> {
+                when (record.paymentMethod) {
+                    PaymentMethod.Cash -> cashExpenses += amount
+                    PaymentMethod.Card -> cardExpenses += amount
+                    null -> cashExpenses += amount
+                }
+            }
+            RecordKind.OtherIncome -> {
+                otherIncome += amount
+                when (record.paymentMethod) {
+                    PaymentMethod.Cash, null -> monthCashIncome += amount
+                    PaymentMethod.Card -> monthCardIncome += amount
+                }
+            }
+            RecordKind.Payout -> {
+                totalPayouts += amount
+                when (record.paymentMethod) {
+                    PaymentMethod.Cash, null -> cashPayouts += amount
+                    PaymentMethod.Card -> cardPayouts += amount
+                }
+            }
+        }
+    }
 
     val totalSales = cashSales + cardSales
     val totalExpenses = cashExpenses + cardExpenses
-    val monthIncome = totalSales + otherIncome
-    val remainingCash = cashSales + otherIncome - cashExpenses
-    val remainingCard = cardSales - cardExpenses
-    val monthProfit = monthIncome - totalExpenses
+    val monthIncome = monthCashIncome + monthCardIncome
+    // Net remaining profit split by payment method (income minus same-method expenses and payouts)
+    val remainingCash = monthCashIncome - cashExpenses - cashPayouts
+    val remainingCard = monthCardIncome - cardExpenses - cardPayouts
+    val monthProfit = monthIncome - totalExpenses - totalPayouts
 
     return FinanceSummary(
         todaySales = todaySales,
         todayExpenses = todayExpenses,
+        monthCashIncome = monthCashIncome,
+        monthCardIncome = monthCardIncome,
         cashSales = cashSales,
         cardSales = cardSales,
         otherIncome = otherIncome,
         cashExpenses = cashExpenses,
         cardExpenses = cardExpenses,
+        cashPayouts = cashPayouts,
+        cardPayouts = cardPayouts,
         remainingCash = remainingCash,
         remainingCard = remainingCard,
         totalSales = totalSales,
         totalExpenses = totalExpenses,
         totalPayouts = totalPayouts,
         monthIncome = monthIncome,
-        monthRecordCount = monthRecords.size,
+        monthRecordCount = monthRecordCount,
         monthProfit = monthProfit
-    )
-}
-
-fun seedFinanceRecords(): List<FinanceRecord> {
-    val now = LocalDateTime.now()
-    return listOf(
-        FinanceRecord(1L, RecordKind.Sale, PaymentMethod.Cash, "$540", "Lunch Rush", "Cash Sale", now.minusHours(2), null),
-        FinanceRecord(2L, RecordKind.Expense, PaymentMethod.Card, "$120", "Produce Supplier", "Kitchen Supplies", now.minusHours(5), null),
-        FinanceRecord(3L, RecordKind.Payout, PaymentMethod.Cash, "$90", "Staff Advance", "Payout", now.minusDays(1), null),
-        FinanceRecord(4L, RecordKind.OtherIncome, PaymentMethod.Card, "$60", "Delivery Bonus", "Other Income", now.minusDays(1).minusHours(3), null)
     )
 }

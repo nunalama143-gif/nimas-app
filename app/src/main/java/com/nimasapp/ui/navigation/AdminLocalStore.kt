@@ -10,17 +10,16 @@ private const val AdminMainPinKey = "admin_main_pin"
 private const val AdminVerifyPinKey = "admin_verify_pin"
 
 const val DefaultAdminMainPin = "12345"
-const val DefaultAdminPassword = "12345"
+const val DefaultAdminPassword = ""
 
 data class AdminManagedUser(
     val id: Long,
-    val firstName: String,
-    val lastName: String,
-    val username: String,
+    val restaurantName: String,
+    val ownerName: String,
     val pin: String
 ) {
-    val fullName: String
-        get() = "$firstName $lastName".trim()
+    val displayName: String
+        get() = "$restaurantName • $ownerName"
 }
 
 fun loadAdminManagedUsers(context: Context): List<AdminManagedUser> {
@@ -36,9 +35,17 @@ fun loadAdminManagedUsers(context: Context): List<AdminManagedUser> {
                 add(
                     AdminManagedUser(
                         id = obj.optLong("id", System.currentTimeMillis() + index),
-                        firstName = obj.optString("firstName").trim(),
-                        lastName = obj.optString("lastName").trim(),
-                        username = obj.optString("username").trim(),
+                        restaurantName = obj.optString("restaurantName")
+                            .ifBlank { obj.optString("businessName") }
+                            .ifBlank { obj.optString("username") }
+                            .trim(),
+                        ownerName = obj.optString("ownerName")
+                            .ifBlank {
+                                val first = obj.optString("firstName").trim()
+                                val last = obj.optString("lastName").trim()
+                                "$first $last".trim()
+                            }
+                            .trim(),
                         pin = obj.optString("pin").trim()
                     )
                 )
@@ -55,21 +62,20 @@ fun saveAdminManagedUsers(context: Context, users: List<AdminManagedUser>) {
     users.forEach { user ->
         val obj = JSONObject()
             .put("id", user.id)
-            .put("firstName", user.firstName)
-            .put("lastName", user.lastName)
-            .put("username", user.username)
+            .put("restaurantName", user.restaurantName)
+            .put("ownerName", user.ownerName)
             .put("pin", user.pin)
         jsonArray.put(obj)
     }
     prefs.edit().putString(AdminUsersKey, jsonArray.toString()).apply()
 }
 
-fun findManagedUserByCredentials(context: Context, username: String, pin: String): AdminManagedUser? {
-    return loadAdminManagedUsers(context).firstOrNull { it.username == username && it.pin == pin }
+fun findManagedUserByPin(context: Context, pin: String): AdminManagedUser? {
+    return loadAdminManagedUsers(context).firstOrNull { it.pin == pin }
 }
 
-fun hasManagedUsername(context: Context, username: String): Boolean {
-    return loadAdminManagedUsers(context).any { it.username == username }
+fun hasManagedPin(context: Context, pin: String): Boolean {
+    return loadAdminManagedUsers(context).any { it.pin == pin }
 }
 
 fun loadAdminMainPin(context: Context): String {
@@ -82,10 +88,24 @@ fun loadAdminPassword(context: Context): String {
     return prefs.getString(AdminVerifyPinKey, DefaultAdminPassword) ?: DefaultAdminPassword
 }
 
+fun hasAdminPassword(context: Context): Boolean {
+    return loadAdminPassword(context).isNotBlank()
+}
+
 fun saveAdminSecurityPins(context: Context, mainPin: String, verifyPin: String) {
     val prefs = context.getSharedPreferences(AdminPrefsName, Context.MODE_PRIVATE)
     prefs.edit()
         .putString(AdminMainPinKey, mainPin)
         .putString(AdminVerifyPinKey, verifyPin)
         .apply()
+}
+
+fun saveAdminMainPin(context: Context, mainPin: String) {
+    val prefs = context.getSharedPreferences(AdminPrefsName, Context.MODE_PRIVATE)
+    prefs.edit().putString(AdminMainPinKey, mainPin).apply()
+}
+
+fun saveAdminPassword(context: Context, password: String) {
+    val prefs = context.getSharedPreferences(AdminPrefsName, Context.MODE_PRIVATE)
+    prefs.edit().putString(AdminVerifyPinKey, password).apply()
 }

@@ -1,5 +1,7 @@
 package com.nimasapp.ui.navigation
 
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -17,6 +19,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -34,6 +37,8 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
@@ -43,13 +48,17 @@ import java.time.format.DateTimeFormatter
 
 private val ExpenseTimeFormatter: DateTimeFormatter = DateTimeFormatter.ofPattern("MMM d, yyyy  h:mm a")
 private val ExpenseCategories = listOf("All", "Kitchen Supplies", "Utilities", "Packaging", "Maintenance", "Cleaning", "Transport")
+private val ExpenseBronzeDark = Color(0xFF2B1810)
+private val ExpenseBronzeGold = Color(0xFFF0C06A)
+private val ExpenseBronzeButton = Color(0xFF5D351F)
 
 private data class ExpenseDraft(
     val id: Long = 0L,
     val amount: String = "",
     val title: String = "",
     val category: String = "Kitchen Supplies",
-    val paymentMethod: PaymentMethod = PaymentMethod.Cash
+    val paymentMethod: PaymentMethod = PaymentMethod.Cash,
+    val receiptPhotoPath: String? = null
 )
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -61,11 +70,21 @@ fun ExpensesScreen(
     onDeleteExpense: (Long) -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val context = LocalContext.current
     val expenses = records.filter { it.kind == RecordKind.Expense }
     var query by remember { mutableStateOf("") }
     var selectedCategory by remember { mutableStateOf("All") }
     var editing by remember { mutableStateOf<ExpenseDraft?>(null) }
     var deleteCandidate by remember { mutableStateOf<FinanceRecord?>(null) }
+    val receiptPicker = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
+        val current = editing
+        if (uri != null && current != null) {
+            val savedPath = saveCompressedReceipt(context = context, sourceUri = uri, quality = 80)
+            if (savedPath != null) {
+                editing = current.copy(receiptPhotoPath = savedPath)
+            }
+        }
+    }
 
     val filtered = expenses.filter { expense ->
         val queryMatches = query.isBlank() || listOf(
@@ -88,18 +107,38 @@ fun ExpensesScreen(
             TopAppBar(
                 title = { Text("Expenses", fontWeight = FontWeight.Bold) },
                 navigationIcon = {
-                    TextButton(onClick = onBack) {
-                        Text("Back")
+                    Button(
+                        onClick = onBack,
+                        modifier = Modifier
+                            .padding(start = 10.dp)
+                            .height(48.dp),
+                        shape = RoundedCornerShape(14.dp),
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = ExpenseBronzeButton,
+                            contentColor = ExpenseBronzeGold
+                        )
+                    ) {
+                        Text("Back", fontWeight = FontWeight.Bold)
                     }
                 },
                 actions = {
-                    TextButton(onClick = { editing = ExpenseDraft() }) {
-                        Text("Add Expense")
+                    Button(
+                        onClick = { editing = ExpenseDraft() },
+                        modifier = Modifier
+                            .padding(end = 10.dp)
+                            .height(48.dp),
+                        shape = RoundedCornerShape(14.dp),
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = ExpenseBronzeButton,
+                            contentColor = ExpenseBronzeGold
+                        )
+                    ) {
+                        Text("Add Expense", fontWeight = FontWeight.Bold)
                     }
                 },
                 colors = TopAppBarDefaults.topAppBarColors(
-                    containerColor = MaterialTheme.colorScheme.surface,
-                    titleContentColor = MaterialTheme.colorScheme.onSurface
+                    containerColor = ExpenseBronzeDark,
+                    titleContentColor = ExpenseBronzeGold
                 )
             )
         }
@@ -170,7 +209,8 @@ fun ExpensesScreen(
                                 amount = expense.numericAmount().toString(),
                                 title = expense.title,
                                 category = expense.category,
-                                paymentMethod = expense.paymentMethod ?: PaymentMethod.Cash
+                                paymentMethod = expense.paymentMethod ?: PaymentMethod.Cash,
+                                receiptPhotoPath = expense.receiptPhotoPath
                             )
                         },
                         onDelete = { deleteCandidate = expense }
@@ -184,6 +224,7 @@ fun ExpensesScreen(
         ExpenseEditorDialog(
             draft = draft,
             categories = allCategories.filter { it != "All" },
+            onAttachReceipt = { receiptPicker.launch("image/*") },
             onDismiss = { editing = null },
             onSave = { updated ->
                 val amountText = updated.amount.trim()
@@ -198,7 +239,7 @@ fun ExpensesScreen(
                             category = updated.category.ifBlank { "Kitchen Supplies" },
                             createdAt = if (updated.id == 0L) LocalDateTime.now() else records.firstOrNull { it.id == updated.id }?.createdAt
                                 ?: LocalDateTime.now(),
-                            receiptPhotoPath = records.firstOrNull { it.id == updated.id }?.receiptPhotoPath
+                            receiptPhotoPath = updated.receiptPhotoPath
                         )
                     )
                     editing = null
@@ -256,6 +297,14 @@ private fun ExpenseCard(expense: FinanceRecord, onEdit: () -> Unit, onDelete: ()
                     style = MaterialTheme.typography.labelLarge,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
+                if (expense.receiptPhotoPath != null) {
+                    Text(
+                        text = "Receipt attached",
+                        style = MaterialTheme.typography.labelLarge,
+                        color = MaterialTheme.colorScheme.primary,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                }
             }
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text(
@@ -277,6 +326,7 @@ private fun ExpenseCard(expense: FinanceRecord, onEdit: () -> Unit, onDelete: ()
 private fun ExpenseEditorDialog(
     draft: ExpenseDraft,
     categories: List<String>,
+    onAttachReceipt: () -> Unit,
     onDismiss: () -> Unit,
     onSave: (ExpenseDraft) -> Unit
 ) {
@@ -324,6 +374,25 @@ private fun ExpenseEditorDialog(
                     }
                 }
 
+                Card(
+                    shape = RoundedCornerShape(16.dp),
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerHigh),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text("Receipt Photo (Optional)", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                        Text(
+                            text = draft.receiptPhotoPath?.let { "Attached: ${it.substringAfterLast('\\')}" }
+                                ?: "You can save expense without a receipt.",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        Button(onClick = onAttachReceipt) {
+                            Text(if (draft.receiptPhotoPath == null) "Attach Receipt" else "Replace Receipt")
+                        }
+                    }
+                }
+
                 errorText?.let {
                     Text(text = it, color = MaterialTheme.colorScheme.error)
                 }
@@ -334,7 +403,14 @@ private fun ExpenseEditorDialog(
                             if (amount.isBlank()) {
                                 errorText = "Amount is required."
                             } else {
-                                onSave(draft.copy(amount = amount, title = title, category = category, paymentMethod = paymentMethod))
+                                onSave(
+                                    draft.copy(
+                                        amount = amount,
+                                        title = title,
+                                        category = category,
+                                        paymentMethod = paymentMethod
+                                    )
+                                )
                             }
                         },
                         modifier = Modifier.weight(1f)

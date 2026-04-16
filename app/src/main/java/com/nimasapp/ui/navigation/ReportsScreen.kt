@@ -3,17 +3,22 @@ package com.nimasapp.ui.navigation
 import android.graphics.Paint
 import android.graphics.pdf.PdfDocument
 import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -30,15 +35,149 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.Dialog
 import java.io.File
 import java.time.LocalDate
+import java.time.Month
 import java.time.YearMonth
 import java.time.format.DateTimeFormatter
+import java.time.format.TextStyle
+import java.util.Locale
+
+private val ReportBronzeDark = Color(0xFF2B1810)
+private val ReportBronzeGold = Color(0xFFF0C06A)
+private val ReportBronzeButton = Color(0xFF5D351F)
 
 private val CsvDateFormatter: DateTimeFormatter = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm")
+
+private data class YearlyMonthBreakdown(
+    val monthLabel: String,
+    val profit: Double,
+    val expenses: Double
+)
+
+private data class ReportMetrics(
+    val todayIncome: Double,
+    val todayExpenses: Double,
+    val monthIncome: Double,
+    val monthExpenses: Double,
+    val topExpenseCategories: List<Pair<String, Double>>,
+    val yearlyCashIncome: Double,
+    val yearlyCardIncome: Double,
+    val yearlyUnknownIncome: Double,
+    val yearlyExpenses: Double,
+    val yearlyPayouts: Double,
+    val yearlyMonthBreakdown: List<YearlyMonthBreakdown>
+) {
+    val yearlyIncome: Double
+        get() = yearlyCashIncome + yearlyCardIncome + yearlyUnknownIncome
+    val yearlyNetProfit: Double
+        get() = yearlyIncome - yearlyExpenses - yearlyPayouts
+}
+
+private fun buildReportMetrics(
+    records: List<FinanceRecord>,
+    today: LocalDate,
+    currentMonth: YearMonth,
+    currentYear: Int
+): ReportMetrics {
+    var todayIncome = 0.0
+    var todayExpenses = 0.0
+    var monthIncome = 0.0
+    var monthExpenses = 0.0
+
+    val monthCategoryTotals = mutableMapOf<String, Double>()
+
+    var yearlyCashIncome = 0.0
+    var yearlyCardIncome = 0.0
+    var yearlyUnknownIncome = 0.0
+    var yearlyExpenses = 0.0
+    var yearlyPayouts = 0.0
+
+    val yearIncomeByMonth = DoubleArray(12)
+    val yearExpensesByMonth = DoubleArray(12)
+    val yearPayoutsByMonth = DoubleArray(12)
+
+    records.forEach { record ->
+        val amount = record.numericAmount()
+        val date = record.createdAt.toLocalDate()
+        val ym = YearMonth.from(record.createdAt)
+
+        if (date == today) {
+            when (record.kind) {
+                RecordKind.Sale, RecordKind.OtherIncome -> todayIncome += amount
+                RecordKind.Expense -> todayExpenses += amount
+                RecordKind.Payout -> Unit
+            }
+        }
+
+        if (ym == currentMonth) {
+            when (record.kind) {
+                RecordKind.Sale, RecordKind.OtherIncome -> monthIncome += amount
+                RecordKind.Expense -> {
+                    monthExpenses += amount
+                    val key = record.category.ifBlank { "Uncategorized" }
+                    monthCategoryTotals[key] = (monthCategoryTotals[key] ?: 0.0) + amount
+                }
+                RecordKind.Payout -> Unit
+            }
+        }
+
+        if (record.createdAt.year == currentYear) {
+            val monthIndex = record.createdAt.monthValue - 1
+            when (record.kind) {
+                RecordKind.Sale, RecordKind.OtherIncome -> {
+                    when (record.paymentMethod) {
+                        PaymentMethod.Cash -> yearlyCashIncome += amount
+                        PaymentMethod.Card -> yearlyCardIncome += amount
+                        null -> yearlyUnknownIncome += amount
+                    }
+                    yearIncomeByMonth[monthIndex] += amount
+                }
+                RecordKind.Expense -> {
+                    yearlyExpenses += amount
+                    yearExpensesByMonth[monthIndex] += amount
+                }
+                RecordKind.Payout -> {
+                    yearlyPayouts += amount
+                    yearPayoutsByMonth[monthIndex] += amount
+                }
+            }
+        }
+    }
+
+    val topExpenseCategories = monthCategoryTotals
+        .toList()
+        .sortedByDescending { it.second }
+        .take(3)
+
+    val yearlyMonthBreakdown = Month.entries.map { month ->
+        val i = month.value - 1
+        YearlyMonthBreakdown(
+            monthLabel = month.getDisplayName(TextStyle.FULL, Locale.getDefault()),
+            profit = yearIncomeByMonth[i] - yearExpensesByMonth[i] - yearPayoutsByMonth[i],
+            expenses = yearExpensesByMonth[i]
+        )
+    }
+
+    return ReportMetrics(
+        todayIncome = todayIncome,
+        todayExpenses = todayExpenses,
+        monthIncome = monthIncome,
+        monthExpenses = monthExpenses,
+        topExpenseCategories = topExpenseCategories,
+        yearlyCashIncome = yearlyCashIncome,
+        yearlyCardIncome = yearlyCardIncome,
+        yearlyUnknownIncome = yearlyUnknownIncome,
+        yearlyExpenses = yearlyExpenses,
+        yearlyPayouts = yearlyPayouts,
+        yearlyMonthBreakdown = yearlyMonthBreakdown
+    )
+}
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -50,28 +189,18 @@ fun ReportsScreen(
 ) {
     val context = LocalContext.current
     var exportMessage by remember { mutableStateOf<String?>(null) }
+    var showYearlyReport by remember { mutableStateOf(false) }
     val today = LocalDate.now()
     val currentMonth = YearMonth.now()
-
-    val todayIncome = records
-        .filter { it.createdAt.toLocalDate() == today && (it.kind == RecordKind.Sale || it.kind == RecordKind.OtherIncome) }
-        .sumOf { it.numericAmount() }
-    val todayExpenses = records
-        .filter { it.createdAt.toLocalDate() == today && it.kind == RecordKind.Expense }
-        .sumOf { it.numericAmount() }
-    val monthIncome = records
-        .filter { YearMonth.from(it.createdAt) == currentMonth && (it.kind == RecordKind.Sale || it.kind == RecordKind.OtherIncome) }
-        .sumOf { it.numericAmount() }
-    val monthExpenses = records
-        .filter { YearMonth.from(it.createdAt) == currentMonth && it.kind == RecordKind.Expense }
-        .sumOf { it.numericAmount() }
-    val topExpenseCategories = records
-        .filter { YearMonth.from(it.createdAt) == currentMonth && it.kind == RecordKind.Expense }
-        .groupBy { it.category }
-        .mapValues { entry -> entry.value.sumOf { it.numericAmount() } }
-        .toList()
-        .sortedByDescending { it.second }
-        .take(3)
+    val currentYear = today.year
+    val metrics = remember(records, today, currentMonth, currentYear) {
+        buildReportMetrics(
+            records = records,
+            today = today,
+            currentMonth = currentMonth,
+            currentYear = currentYear
+        )
+    }
 
     Scaffold(
         modifier = modifier.fillMaxSize(),
@@ -79,13 +208,23 @@ fun ReportsScreen(
             TopAppBar(
                 title = { Text("Reports", fontWeight = FontWeight.Bold) },
                 navigationIcon = {
-                    TextButton(onClick = onBack) {
-                        Text("Back")
+                    Button(
+                        onClick = onBack,
+                        modifier = Modifier
+                            .padding(start = 10.dp)
+                            .height(48.dp),
+                        shape = RoundedCornerShape(14.dp),
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = ReportBronzeButton,
+                            contentColor = ReportBronzeGold
+                        )
+                    ) {
+                        Text("Back", fontWeight = FontWeight.Bold)
                     }
                 },
                 colors = TopAppBarDefaults.topAppBarColors(
-                    containerColor = MaterialTheme.colorScheme.surface,
-                    titleContentColor = MaterialTheme.colorScheme.onSurface
+                    containerColor = ReportBronzeDark,
+                    titleContentColor = ReportBronzeGold
                 )
             )
         }
@@ -112,22 +251,28 @@ fun ReportsScreen(
                 )
             }
             item {
+                YearlyReportEntryCard(
+                    year = currentYear,
+                    onOpenYearlyReport = { showYearlyReport = true }
+                )
+            }
+            item {
                 Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    ReportMetricCard("Today Income", todayIncome.asCurrency(), Modifier.weight(1f))
-                    ReportMetricCard("Today Expenses", todayExpenses.asCurrency(), Modifier.weight(1f))
+                    ReportMetricCard("Today Income", metrics.todayIncome.asCurrency(), Modifier.weight(1f))
+                    ReportMetricCard("Today Expenses", metrics.todayExpenses.asCurrency(), Modifier.weight(1f))
                 }
             }
             item {
                 Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    ReportMetricCard("Month Income", monthIncome.asCurrency(), Modifier.weight(1f))
-                    ReportMetricCard("Month Expenses", monthExpenses.asCurrency(), Modifier.weight(1f))
+                    ReportMetricCard("Month Income", metrics.monthIncome.asCurrency(), Modifier.weight(1f))
+                    ReportMetricCard("Month Expenses", metrics.monthExpenses.asCurrency(), Modifier.weight(1f))
                 }
             }
             item {
                 ReportCard(
                     "Net Profit",
                     listOf(
-                        "Today Net" to (todayIncome - todayExpenses).asCurrency(),
+                        "Today Net" to (metrics.todayIncome - metrics.todayExpenses).asCurrency(),
                         "Month Net" to summary.monthProfit.asCurrency(),
                         "Month Records" to summary.monthRecordCount.toString()
                     )
@@ -149,10 +294,10 @@ fun ReportsScreen(
             item {
                 ReportCard(
                     "Top Expense Categories",
-                    if (topExpenseCategories.isEmpty()) {
+                    if (metrics.topExpenseCategories.isEmpty()) {
                         listOf("No expense data" to "Add expenses to unlock category insights")
                     } else {
-                        topExpenseCategories.map { (category, total) -> category to total.asCurrency() }
+                        metrics.topExpenseCategories.map { (category, total) -> category to total.asCurrency() }
                     }
                 )
             }
@@ -174,16 +319,28 @@ fun ReportsScreen(
                             val path = exportRecordsCsv(context.filesDir, records)
                             exportMessage = "CSV exported to: $path"
                         },
-                        modifier = Modifier.weight(1f)
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(50.dp)
                     ) {
                         Text("Export CSV")
                     }
                     Button(
                         onClick = {
-                            val path = exportSummaryPdf(context.filesDir, summary, todayIncome, todayExpenses, monthIncome, monthExpenses, topExpenseCategories)
+                            val path = exportSummaryPdf(
+                                context.filesDir,
+                                summary,
+                                metrics.todayIncome,
+                                metrics.todayExpenses,
+                                metrics.monthIncome,
+                                metrics.monthExpenses,
+                                metrics.topExpenseCategories
+                            )
                             exportMessage = "PDF exported to: $path"
                         },
-                        modifier = Modifier.weight(1f)
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(50.dp)
                     ) {
                         Text("Export PDF")
                     }
@@ -202,6 +359,18 @@ fun ReportsScreen(
                     Text("OK")
                 }
             }
+        )
+    }
+
+    if (showYearlyReport) {
+        YearlyReportDialog(
+            year = currentYear,
+            yearlyIncome = metrics.yearlyIncome,
+            yearlyExpenses = metrics.yearlyExpenses,
+            yearlyPayouts = metrics.yearlyPayouts,
+            yearlyNetProfit = metrics.yearlyNetProfit,
+            monthlyBreakdown = metrics.yearlyMonthBreakdown,
+            onDismiss = { showYearlyReport = false }
         )
     }
 }
@@ -312,6 +481,120 @@ private fun ReportHeroCard(title: String, subtitle: String) {
         Column(modifier = Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Text(title, style = MaterialTheme.typography.headlineSmall, color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.ExtraBold)
             Text(subtitle, style = MaterialTheme.typography.bodyLarge)
+        }
+    }
+}
+
+@Composable
+private fun YearlyReportEntryCard(year: Int, onOpenYearlyReport: () -> Unit) {
+    Card(
+        shape = RoundedCornerShape(20.dp),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerHigh)
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Text(
+                "Yearly Report",
+                style = MaterialTheme.typography.titleLarge,
+                color = MaterialTheme.colorScheme.primary,
+                fontWeight = FontWeight.Bold
+            )
+            Text(
+                "Current year only ($year). Includes income, expenses, payouts, and monthly breakdown.",
+                style = MaterialTheme.typography.bodyMedium
+            )
+            Button(
+                onClick = onOpenYearlyReport,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(50.dp)
+            ) {
+                Text("Open Yearly Report")
+            }
+        }
+    }
+}
+
+@Composable
+private fun YearlyReportDialog(
+    year: Int,
+    yearlyIncome: Double,
+    yearlyExpenses: Double,
+    yearlyPayouts: Double,
+    yearlyNetProfit: Double,
+    monthlyBreakdown: List<YearlyMonthBreakdown>,
+    onDismiss: () -> Unit
+) {
+    Dialog(onDismissRequest = onDismiss) {
+        Card(
+            shape = RoundedCornerShape(24.dp),
+            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Column(
+                modifier = Modifier.padding(18.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                Text(
+                    "Yearly Report • $year",
+                    style = MaterialTheme.typography.headlineSmall,
+                    color = MaterialTheme.colorScheme.primary,
+                    fontWeight = FontWeight.ExtraBold
+                )
+
+                ReportCard(
+                    title = "Year Totals",
+                    values = listOf(
+                        "Yearly Income" to yearlyIncome.asCurrency(),
+                        "Yearly Expenses" to yearlyExpenses.asCurrency(),
+                        "Yearly Payouts" to yearlyPayouts.asCurrency(),
+                        "Yearly Net Profit" to yearlyNetProfit.asCurrency()
+                    )
+                )
+
+                Text(
+                    "Month-by-Month Breakdown",
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Bold,
+                    color = MaterialTheme.colorScheme.primary
+                )
+
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(max = 320.dp)
+                ) {
+                    LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        items(monthlyBreakdown) { month ->
+                            Card(
+                                shape = RoundedCornerShape(14.dp),
+                                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerHigh)
+                            ) {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 12.dp, vertical = 10.dp),
+                                    horizontalArrangement = Arrangement.SpaceBetween
+                                ) {
+                                    Text(month.monthLabel, fontWeight = FontWeight.SemiBold)
+                                    Column(horizontalAlignment = androidx.compose.ui.Alignment.End) {
+                                        Text("Profit: ${month.profit.asCurrency()}", fontWeight = FontWeight.SemiBold)
+                                        Text("Expenses: ${month.expenses.asCurrency()}")
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                TextButton(onClick = onDismiss, modifier = Modifier.fillMaxWidth()) {
+                    Text("Close")
+                }
+            }
         }
     }
 }
