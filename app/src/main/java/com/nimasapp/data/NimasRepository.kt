@@ -103,13 +103,13 @@ class NimasRepository(
     suspend fun resetRecordsForMonth(userId: Int, month: YearMonth) {
         val zoneId = ZoneId.systemDefault()
         val startEpochMillis = month.atDay(1).atStartOfDay(zoneId).toInstant().toEpochMilli()
-        val endEpochMillis = month.plusMonths(1).atDay(1).atStartOfDay(zoneId).toInstant().toEpochMilli()
+        val endEpochMillis = month.atEndOfMonth().atTime(23, 59, 59).atZone(zoneId).toInstant().toEpochMilli()
         val previousRecords = recordsState.value
         recordsState.update { current ->
             current.filterNot { record ->
                 record.userId == userId &&
                     record.createdAt.atZone(zoneId).toInstant().toEpochMilli() >= startEpochMillis &&
-                    record.createdAt.atZone(zoneId).toInstant().toEpochMilli() < endEpochMillis
+                    record.createdAt.atZone(zoneId).toInstant().toEpochMilli() <= endEpochMillis
             }
         }
         try {

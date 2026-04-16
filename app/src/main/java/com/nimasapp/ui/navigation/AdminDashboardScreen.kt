@@ -25,14 +25,17 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AdminPanelSettings
 import androidx.compose.material.icons.filled.Assessment
+import androidx.compose.material.icons.filled.Backup
 import androidx.compose.material.icons.filled.CleaningServices
 import androidx.compose.material.icons.filled.Group
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.LockReset
+import androidx.compose.material.icons.filled.NotificationsActive
 import androidx.compose.material.icons.filled.PersonAdd
 import androidx.compose.material.icons.filled.PowerSettingsNew
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material.icons.filled.TabletAndroid
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
@@ -49,7 +52,11 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -121,6 +128,7 @@ fun AdminDashboardScreen(
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
+    val coroutineScope = rememberCoroutineScope()
     val users = remember { mutableStateListOf<AdminManagedUser>() }
     val adminPin = remember { loadAdminMainPin(context) }
     var didLoadUsers by remember { mutableStateOf(false) }
@@ -145,6 +153,28 @@ fun AdminDashboardScreen(
     var showFinalResetMonthConfirmation by remember { mutableStateOf(false) }
     var showSecurityDialog by remember { mutableStateOf(false) }
 
+    // ---- Kiosk state ----
+    var kioskEnabled by remember { mutableStateOf(KioskManager.isEnabled(context)) }
+    var showKioskDialog by remember { mutableStateOf(false) }
+    var showKioskExitDialog by remember { mutableStateOf(false) }
+    var kioskExitPinInput by remember { mutableStateOf("") }
+    var kioskExitPasswordInput by remember { mutableStateOf("") }
+    var kioskExitError by remember { mutableStateOf<String?>(null) }
+
+    // ---- Backup state ----
+    var showBackupDialog by remember { mutableStateOf(false) }
+    var backupInProgress by remember { mutableStateOf(false) }
+
+    // ---- Backup Reminder state ----
+    var showReminderSettingsDialog by remember { mutableStateOf(false) }
+    var showBackupReminderPrompt by remember { mutableStateOf(false) }
+    var selectedReminderFrequency by remember { mutableStateOf(BackupReminderManager.getFrequency(context)) }
+
+    LaunchedEffect(Unit) {
+        if (BackupReminderManager.shouldShowReminder(context)) {
+            showBackupReminderPrompt = true
+        }
+    }
     val dateString = LocalDate.now().format(AdminDateFormatter)
     val visibleUsers = users.filterNot { it.isHiddenAdminAccount(adminPin) }
 
@@ -198,6 +228,10 @@ fun AdminDashboardScreen(
                         showUserSelectionDialog = true
                     },
                     onOpenSecurity = { showSecurityDialog = true },
+                    kioskEnabled = kioskEnabled,
+                    onOpenKiosk = { showKioskDialog = true },
+                    onOpenBackup = { showBackupDialog = true },
+                    onOpenReminderSettings = { showReminderSettingsDialog = true },
                     modifier = Modifier
                         .weight(0.70f)
                         .fillMaxHeight()
@@ -515,6 +549,105 @@ fun AdminDashboardScreen(
             }
         )
     }
+
+    // ---- Kiosk dialog ----
+    if (showKioskDialog) {
+        KioskControlDialog(
+            kioskEnabled = kioskEnabled,
+            onDismiss = { showKioskDialog = false },
+            onEnable = {
+                KioskManager.setEnabled(context, true)
+                kioskEnabled = true
+                showKioskDialog = false
+                infoDialog = "Kiosk Mode On" to "Kiosk mode is now active. The app will stay full-screen and block the back button. Only admin can exit."
+            },
+            onRequestExit = {
+                showKioskDialog = false
+                kioskExitPinInput = ""
+                kioskExitPasswordInput = ""
+                kioskExitError = null
+                showKioskExitDialog = true
+            }
+        )
+    }
+
+    if (showKioskExitDialog) {
+        KioskExitDialog(
+            pinInput = kioskExitPinInput,
+            passwordInput = kioskExitPasswordInput,
+            errorText = kioskExitError,
+            hasPassword = hasAdminPassword(context),
+            onPinChange = { kioskExitPinInput = it.filter { ch -> ch.isDigit() }.take(5); kioskExitError = null },
+            onPasswordChange = { kioskExitPasswordInput = it.take(32); kioskExitError = null },
+            onDismiss = { showKioskExitDialog = false },
+            onConfirm = {
+                val correctPin = loadAdminMainPin(context)
+                val correctPassword = loadAdminPassword(context)
+                val pinOk = kioskExitPinInput == correctPin
+                val passOk = correctPassword.isBlank() || kioskExitPasswordInput == correctPassword
+                when {
+                    !pinOk -> kioskExitError = "Incorrect admin PIN."
+                    !passOk -> kioskExitError = "Incorrect admin password."
+                    else -> {
+                        KioskManager.setEnabled(context, false)
+                        kioskEnabled = false
+                        showKioskExitDialog = false
+                        infoDialog = "Kiosk Mode Off" to "Kiosk mode has been disabled."
+                    }
+                }
+            }
+        )
+    }
+
+    // ---- Backup dialog ----
+    if (showBackupDialog) {
+        BackupDialog(
+            inProgress = backupInProgress,
+            onDismiss = { showBackupDialog = false },
+            onBackupNow = {
+                backupInProgress = true
+                coroutineScope.launch {
+                    val file = withContext(Dispatchers.IO) { exportBackupToFile(context, records) }
+                    backupInProgress = false
+                    showBackupDialog = false
+                    shareBackupFile(context, file)
+                    BackupReminderManager.markReminded(context)
+                }
+            }
+        )
+    }
+
+    // ---- Backup reminder prompt ----
+    if (showBackupReminderPrompt) {
+        BackupReminderPromptDialog(
+            onBackupNow = {
+                showBackupReminderPrompt = false
+                BackupReminderManager.markReminded(context)
+                showBackupDialog = true
+            },
+            onLater = {
+                showBackupReminderPrompt = false
+            },
+            onRemindNextTime = {
+                showBackupReminderPrompt = false
+                BackupReminderManager.markReminded(context)
+            }
+        )
+    }
+
+    // ---- Reminder settings ----
+    if (showReminderSettingsDialog) {
+        BackupReminderSettingsDialog(
+            currentFrequency = selectedReminderFrequency,
+            onDismiss = { showReminderSettingsDialog = false },
+            onSave = { freq ->
+                selectedReminderFrequency = freq
+                BackupReminderManager.setFrequency(context, freq)
+                showReminderSettingsDialog = false
+                infoDialog = "Reminder Set" to "Backup reminder frequency set to: ${freq.label}."
+            }
+        )
+    }
 }
 
 @Composable
@@ -653,6 +786,10 @@ private fun AdminRightContent(
     onCreateUser: () -> Unit,
     onResetUserPin: () -> Unit,
     onOpenSecurity: () -> Unit,
+    kioskEnabled: Boolean,
+    onOpenKiosk: () -> Unit,
+    onOpenBackup: () -> Unit,
+    onOpenReminderSettings: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     Column(modifier = modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -735,6 +872,30 @@ private fun AdminRightContent(
                 modifier = Modifier.weight(1f)
             )
             Spacer(modifier = Modifier.weight(1f))
+        }
+
+        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            AdminActionTile(
+                title = if (kioskEnabled) "Kiosk Mode (ON)" else "Kiosk Mode (OFF)",
+                body = if (kioskEnabled) "Tablet is locked as kiosk. Tap to open kiosk controls and exit with admin credentials." else "Lock the tablet as a dedicated device. Only admin can exit.",
+                icon = Icons.Filled.TabletAndroid,
+                onClick = onOpenKiosk,
+                modifier = Modifier.weight(1f)
+            )
+            AdminActionTile(
+                title = "Create Backup",
+                body = "Export all financial records to a JSON backup file. Save to Drive, Dropbox, or local storage.",
+                icon = Icons.Filled.Backup,
+                onClick = onOpenBackup,
+                modifier = Modifier.weight(1f)
+            )
+            AdminActionTile(
+                title = "Backup Reminder",
+                body = "Set how often the app reminds you to create a backup. Weekly, biweekly, or monthly.",
+                icon = Icons.Filled.NotificationsActive,
+                onClick = onOpenReminderSettings,
+                modifier = Modifier.weight(1f)
+            )
         }
     }
 }
@@ -1438,3 +1599,202 @@ private fun SecuritySettingsDialog(
     )
 }
 
+// ---- Kiosk Dialogs ----
+
+@Composable
+private fun KioskControlDialog(
+    kioskEnabled: Boolean,
+    onDismiss: () -> Unit,
+    onEnable: () -> Unit,
+    onRequestExit: () -> Unit
+) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = AdminBronzeMid,
+        titleContentColor = AdminBronzeGold,
+        textContentColor = AdminSubText,
+        title = { Text("Kiosk Mode", fontWeight = FontWeight.Bold) },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                if (kioskEnabled) {
+                    Text("Kiosk mode is currently ON.")
+                    Text("The app is locked as a dedicated device. Back button is blocked and the screen stays full-screen.")
+                    Text("To exit, you must enter your admin PIN and password.", color = AdminLogoutRed, fontSize = 12.sp)
+                } else {
+                    Text("Kiosk mode locks this tablet as a dedicated restaurant device.")
+                    Text("When enabled: back button is blocked, screen stays full-screen, and only admin can exit.")
+                }
+            }
+        },
+        confirmButton = {
+            if (kioskEnabled) {
+                Button(onClick = onRequestExit) { Text("Exit Kiosk Mode") }
+            } else {
+                Button(onClick = onEnable) { Text("Enable Kiosk Mode") }
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text("Cancel", color = AdminBronzeGold) }
+        }
+    )
+}
+
+@Composable
+private fun KioskExitDialog(
+    pinInput: String,
+    passwordInput: String,
+    errorText: String?,
+    hasPassword: Boolean,
+    onPinChange: (String) -> Unit,
+    onPasswordChange: (String) -> Unit,
+    onDismiss: () -> Unit,
+    onConfirm: () -> Unit
+) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = AdminBronzeMid,
+        titleContentColor = AdminBronzeGold,
+        textContentColor = AdminSubText,
+        title = { Text("Exit Kiosk Mode", fontWeight = FontWeight.Bold) },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text("Enter admin credentials to disable kiosk mode.")
+                OutlinedTextField(
+                    value = pinInput,
+                    onValueChange = onPinChange,
+                    label = { Text("Admin PIN") },
+                    singleLine = true,
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword)
+                )
+                if (hasPassword) {
+                    OutlinedTextField(
+                        value = passwordInput,
+                        onValueChange = onPasswordChange,
+                        label = { Text("Admin Password") },
+                        singleLine = true,
+                        visualTransformation = PasswordVisualTransformation(),
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password)
+                    )
+                }
+                errorText?.let { Text(it, color = AdminLogoutRed, fontSize = 12.sp) }
+            }
+        },
+        confirmButton = {
+            Button(onClick = onConfirm) { Text("Confirm Exit") }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text("Cancel", color = AdminBronzeGold) }
+        }
+    )
+}
+
+// ---- Backup Dialogs ----
+
+@Composable
+private fun BackupDialog(
+    inProgress: Boolean,
+    onDismiss: () -> Unit,
+    onBackupNow: () -> Unit
+) {
+    AlertDialog(
+        onDismissRequest = { if (!inProgress) onDismiss() },
+        containerColor = AdminBronzeMid,
+        titleContentColor = AdminBronzeGold,
+        textContentColor = AdminSubText,
+        title = { Text("Create Backup", fontWeight = FontWeight.Bold) },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                if (inProgress) {
+                    Text("Preparing backup file…")
+                } else {
+                    Text("This will export all financial records to a JSON backup file.")
+                    Text("After export you can save it to Google Drive, Dropbox, local storage, or an SD card via the share sheet.", fontSize = 12.sp, color = AdminSubText)
+                    Text("No data is uploaded automatically. This is a manual export only.", fontSize = 11.sp, color = AdminLogoutRed)
+                }
+            }
+        },
+        confirmButton = {
+            Button(onClick = onBackupNow, enabled = !inProgress) {
+                Text(if (inProgress) "Working…" else "Backup Now")
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss, enabled = !inProgress) {
+                Text("Cancel", color = AdminBronzeGold)
+            }
+        }
+    )
+}
+
+@Composable
+private fun BackupReminderPromptDialog(
+    onBackupNow: () -> Unit,
+    onLater: () -> Unit,
+    onRemindNextTime: () -> Unit
+) {
+    AlertDialog(
+        onDismissRequest = onLater,
+        containerColor = AdminBronzeMid,
+        titleContentColor = AdminBronzeGold,
+        textContentColor = AdminSubText,
+        title = { Text("Backup Reminder", fontWeight = FontWeight.Bold) },
+        text = {
+            Text("It's time to create a backup of your financial records. Create a backup now?")
+        },
+        confirmButton = {
+            Button(onClick = onBackupNow) { Text("Backup Now") }
+        },
+        dismissButton = {
+            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                TextButton(onClick = onRemindNextTime) { Text("Remind Next Time", color = AdminBronzeGold) }
+                TextButton(onClick = onLater) { Text("Later", color = AdminSubText) }
+            }
+        }
+    )
+}
+
+@Composable
+private fun BackupReminderSettingsDialog(
+    currentFrequency: BackupReminderFrequency,
+    onDismiss: () -> Unit,
+    onSave: (BackupReminderFrequency) -> Unit
+) {
+    var selected by remember { mutableStateOf(currentFrequency) }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = AdminBronzeMid,
+        titleContentColor = AdminBronzeGold,
+        textContentColor = AdminSubText,
+        title = { Text("Backup Reminder", fontWeight = FontWeight.Bold) },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text("How often should the app remind you to create a backup?")
+                BackupReminderFrequency.entries.forEach { freq ->
+                    Card(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable { selected = freq },
+                        colors = CardDefaults.cardColors(
+                            containerColor = if (freq == selected) AdminBronzeBorder else AdminCardBg
+                        ),
+                        border = BorderStroke(1.dp, AdminBronzeBorder),
+                        shape = RoundedCornerShape(10.dp)
+                    ) {
+                        Text(
+                            text = freq.label,
+                            color = AdminBronzeGold,
+                            fontWeight = if (freq == selected) FontWeight.Bold else FontWeight.Normal,
+                            modifier = Modifier.padding(12.dp)
+                        )
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            Button(onClick = { onSave(selected) }) { Text("Save") }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text("Cancel", color = AdminBronzeGold) }
+        }
+    )
+}
