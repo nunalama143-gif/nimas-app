@@ -55,6 +55,7 @@ import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import com.nimasapp.R
 import com.nimasapp.ui.components.PremiumAssetImage
+import java.io.File
 import java.time.LocalDate
 import java.time.LocalDateTime
 import java.time.format.DateTimeFormatter
@@ -701,6 +702,48 @@ private fun DashboardSearchDialog(
 
     if (viewingReceiptPath != null) {
         val path = viewingReceiptPath!!
+        val bitmap = remember(path) { BitmapFactory.decodeFile(path) }
+        var receiptFullScreen by remember { mutableStateOf(false) }
+
+        if (receiptFullScreen) {
+            // Full-screen view: tap anywhere or press back to exit
+            Dialog(
+                onDismissRequest = { receiptFullScreen = false },
+                properties = DialogProperties(
+                    usePlatformDefaultWidth = false,
+                    dismissOnBackPress = true,
+                    dismissOnClickOutside = false
+                )
+            ) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(Color.Black)
+                        .clickable { receiptFullScreen = false },
+                    contentAlignment = Alignment.Center
+                ) {
+                    if (bitmap != null) {
+                        Image(
+                            painter = BitmapPainter(bitmap.asImageBitmap()),
+                            contentDescription = "Receipt full screen",
+                            modifier = Modifier.fillMaxWidth(),
+                            contentScale = ContentScale.Fit
+                        )
+                    }
+                    Text(
+                        text = "Tap to close",
+                        color = Color.White.copy(alpha = 0.55f),
+                        style = MaterialTheme.typography.labelMedium,
+                        modifier = Modifier
+                            .align(Alignment.BottomCenter)
+                            .padding(bottom = 28.dp)
+                    )
+                }
+            }
+            return
+        }
+
+        // Normal preview – tap image to go full-screen
         Dialog(onDismissRequest = { viewingReceiptPath = null }) {
             Card(
                 shape = RoundedCornerShape(18.dp),
@@ -712,13 +755,19 @@ private fun DashboardSearchDialog(
                     verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
                     Text("Receipt", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
-                    val bitmap = remember(path) { BitmapFactory.decodeFile(path) }
                     if (bitmap != null) {
                         Image(
                             painter = BitmapPainter(bitmap.asImageBitmap()),
                             contentDescription = "Receipt image",
-                            modifier = Modifier.fillMaxWidth(),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable { receiptFullScreen = true },
                             contentScale = ContentScale.FillWidth
+                        )
+                        Text(
+                            text = "Tap image to view full screen",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                     } else {
                         Text("Could not load receipt image.", color = MaterialTheme.colorScheme.error)
@@ -737,7 +786,7 @@ private fun DashboardSearchDialog(
         title = { Text("Search Records") },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Text("Search by day (YYYY-MM-DD) or month (YYYY-MM).")
+                Text("Search by day (YYYY.MM.DD) or month (YYYY.MM).")
                 OutlinedTextField(
                     value = dayInput,
                     onValueChange = {
@@ -745,8 +794,10 @@ private fun DashboardSearchDialog(
                         errorText = null
                         receiptStatusMessage = null
                     },
-                    label = { Text("Day") },
+                    label = { Text("Day  e.g. 2026.04.16") },
+                    placeholder = { Text("YYYY.MM.DD") },
                     singleLine = true,
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                     modifier = Modifier.fillMaxWidth()
                 )
                 OutlinedTextField(
@@ -756,8 +807,10 @@ private fun DashboardSearchDialog(
                         errorText = null
                         receiptStatusMessage = null
                     },
-                    label = { Text("Month") },
+                    label = { Text("Month  e.g. 2026.04") },
+                    placeholder = { Text("YYYY.MM") },
                     singleLine = true,
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                     modifier = Modifier.fillMaxWidth()
                 )
                 Button(
@@ -770,18 +823,22 @@ private fun DashboardSearchDialog(
 
                         filteredRecords = when {
                             trimmedDay.isNotBlank() -> {
-                                val targetDate = runCatching { LocalDate.parse(trimmedDay) }.getOrNull()
+                                // Accept YYYY.MM.DD (dots) or legacy YYYY-MM-DD (dashes)
+                                val normalised = trimmedDay.replace('.', '-')
+                                val targetDate = runCatching { LocalDate.parse(normalised) }.getOrNull()
                                 if (targetDate == null) {
-                                    errorText = "Invalid day format. Use YYYY-MM-DD."
+                                    errorText = "Invalid day. Use format YYYY.MM.DD"
                                     emptyList()
                                 } else {
                                     relevantRecords.filter { it.createdAt.toLocalDate() == targetDate }
                                 }
                             }
                             trimmedMonth.isNotBlank() -> {
-                                val targetMonth = runCatching { java.time.YearMonth.parse(trimmedMonth) }.getOrNull()
+                                // Accept YYYY.MM (dots) or legacy YYYY-MM (dashes)
+                                val normalised = trimmedMonth.replace('.', '-')
+                                val targetMonth = runCatching { java.time.YearMonth.parse(normalised) }.getOrNull()
                                 if (targetMonth == null) {
-                                    errorText = "Invalid month format. Use YYYY-MM."
+                                    errorText = "Invalid month. Use format YYYY.MM"
                                     emptyList()
                                 } else {
                                     relevantRecords.filter { java.time.YearMonth.from(it.createdAt) == targetMonth }
@@ -825,13 +882,27 @@ private fun DashboardSearchDialog(
                             }
                             items(expenseResults.size) { index ->
                                 val record = expenseResults[index]
+                                val receiptPath = record.receiptPhotoPath?.trim()?.takeIf { it.isNotEmpty() }
+                                val hasLinkedReceipt = receiptPath != null
+                                val hasOpenableReceipt = receiptPath != null && File(receiptPath).exists()
                                 SearchResultRow(
                                     record = record,
-                                    hasReceipt = !record.receiptPhotoPath.isNullOrBlank(),
-                                    onViewReceipt = if (record.receiptPhotoPath != null) {
-                                        { viewingReceiptPath = record.receiptPhotoPath }
+                                    hasReceipt = hasOpenableReceipt,
+                                    receiptLabel = when {
+                                        hasOpenableReceipt -> "View Receipt"
+                                        hasLinkedReceipt -> "Receipt Missing"
+                                        else -> "No Receipt"
+                                    },
+                                    onViewReceipt = if (hasOpenableReceipt) {
+                                        { viewingReceiptPath = receiptPath }
                                     } else {
-                                        { receiptStatusMessage = "No receipt attached" }
+                                        {
+                                            receiptStatusMessage = if (hasLinkedReceipt) {
+                                                "Receipt is linked but missing on this device."
+                                            } else {
+                                                "No receipt attached"
+                                            }
+                                        }
                                     }
                                 )
                             }
@@ -847,13 +918,27 @@ private fun DashboardSearchDialog(
                             }
                             items(incomeResults.size) { index ->
                                 val record = incomeResults[index]
+                                val receiptPath = record.receiptPhotoPath?.trim()?.takeIf { it.isNotEmpty() }
+                                val hasLinkedReceipt = receiptPath != null
+                                val hasOpenableReceipt = receiptPath != null && File(receiptPath).exists()
                                 SearchResultRow(
                                     record = record,
-                                    hasReceipt = !record.receiptPhotoPath.isNullOrBlank(),
-                                    onViewReceipt = if (record.receiptPhotoPath != null) {
-                                        { viewingReceiptPath = record.receiptPhotoPath }
+                                    hasReceipt = hasOpenableReceipt,
+                                    receiptLabel = when {
+                                        hasOpenableReceipt -> "View Receipt"
+                                        hasLinkedReceipt -> "Receipt Missing"
+                                        else -> "No Receipt"
+                                    },
+                                    onViewReceipt = if (hasOpenableReceipt) {
+                                        { viewingReceiptPath = receiptPath }
                                     } else {
-                                        { receiptStatusMessage = "No receipt attached" }
+                                        {
+                                            receiptStatusMessage = if (hasLinkedReceipt) {
+                                                "Receipt is linked but missing on this device."
+                                            } else {
+                                                "No receipt attached"
+                                            }
+                                        }
                                     }
                                 )
                             }
@@ -874,6 +959,7 @@ private fun DashboardSearchDialog(
 private fun SearchResultRow(
     record: FinanceRecord,
     hasReceipt: Boolean,
+    receiptLabel: String,
     onViewReceipt: (() -> Unit)?
 ) {
     Card(
@@ -923,7 +1009,7 @@ private fun SearchResultRow(
                     Spacer(modifier = Modifier.size(6.dp))
                 }
                 Text(
-                    text = if (hasReceipt) "View Receipt" else "No Receipt",
+                    text = receiptLabel,
                     style = MaterialTheme.typography.labelLarge,
                     fontWeight = FontWeight.SemiBold
                 )

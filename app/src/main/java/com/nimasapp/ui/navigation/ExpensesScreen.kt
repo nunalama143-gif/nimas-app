@@ -1,5 +1,7 @@
 package com.nimasapp.ui.navigation
 
+import android.graphics.Bitmap
+import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
@@ -31,6 +33,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -43,8 +46,13 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
+import androidx.core.content.FileProvider
+import java.io.File
 import java.time.LocalDateTime
 import java.time.format.DateTimeFormatter
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 private val ExpenseTimeFormatter: DateTimeFormatter = DateTimeFormatter.ofPattern("MMM d, yyyy  h:mm a")
 private val ExpenseCategories = listOf("All", "Kitchen Supplies", "Utilities", "Packaging", "Maintenance", "Cleaning", "Transport")
@@ -71,17 +79,94 @@ fun ExpensesScreen(
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
+    val coroutineScope = rememberCoroutineScope()
     val expenses = records.filter { it.kind == RecordKind.Expense }
     var query by remember { mutableStateOf("") }
     var selectedCategory by remember { mutableStateOf("All") }
     var editing by remember { mutableStateOf<ExpenseDraft?>(null) }
     var deleteCandidate by remember { mutableStateOf<FinanceRecord?>(null) }
-    val receiptPicker = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
-        val current = editing
-        if (uri != null && current != null) {
-            val savedPath = saveCompressedReceipt(context = context, sourceUri = uri, quality = 80)
+    var showAttachChoiceDialog by remember { mutableStateOf(false) }
+    var pendingCameraCaptureUri by remember { mutableStateOf<Uri?>(null) }
+    var pendingCameraCapturePath by remember { mutableStateOf<String?>(null) }
+    var receiptFlowMessage by remember { mutableStateOf<String?>(null) }
+    var isAttachingReceipt by remember { mutableStateOf(false) }
+
+    fun clearPendingCameraCapture() {
+        val currentPath = pendingCameraCapturePath
+        if (currentPath != null) {
+            try {
+                File(currentPath).delete()
+            } catch (_: Exception) {
+                // Ignore temp cleanup failures
+            }
+        }
+        pendingCameraCaptureUri = null
+        pendingCameraCapturePath = null
+    }
+
+    fun autoAttachReceiptFromUri(sourceUri: Uri, onComplete: (() -> Unit)? = null) {
+        val draftIdAtStart = editing?.id ?: run {
+            onComplete?.invoke()
+            return
+        }
+        isAttachingReceipt = true
+        receiptFlowMessage = "Processing receipt..."
+        coroutineScope.launch {
+            val savedPath = withContext(Dispatchers.Default) {
+                try {
+                    // Decode the source image safely
+                    val bitmap = decodeReceiptBitmapFromUri(context, sourceUri)
+                    if (bitmap == null) {
+                        return@withContext null
+                    }
+
+                    // Try to crop; if crop fails, use original bitmap
+                    val processedBitmap = suggestReceiptCrop(bitmap) ?: bitmap
+                    
+                    // Compress and save
+                    saveCompressedReceiptBitmap(
+                        context = context,
+                        bitmap = processedBitmap,
+                        quality = 82
+                    )
+                } catch (e: Exception) {
+                    // Catch any unexpected errors (OOM, IO, etc) without crashing
+                    null
+                }
+            }
+
             if (savedPath != null) {
-                editing = current.copy(receiptPhotoPath = savedPath)
+                // Attach to current draft only if user is still editing the same record.
+                val latest = editing
+                if (latest != null && latest.id == draftIdAtStart) {
+                    editing = latest.copy(receiptPhotoPath = savedPath)
+                }
+                receiptFlowMessage = "Receipt Attached ✓"
+            } else {
+                receiptFlowMessage = "Could not process receipt. Please try again."
+            }
+            isAttachingReceipt = false
+            onComplete?.invoke()
+        }
+    }
+
+    val receiptCameraLauncher = rememberLauncherForActivityResult(ActivityResultContracts.TakePicture()) { success ->
+        val currentUri = pendingCameraCaptureUri
+        if (success && currentUri != null) {
+            autoAttachReceiptFromUri(currentUri) {
+                clearPendingCameraCapture()
+            }
+        } else {
+            clearPendingCameraCapture()
+        }
+    }
+
+    val receiptPicker = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
+        if (uri != null) {
+            try {
+                autoAttachReceiptFromUri(uri)
+            } catch (e: Exception) {
+                receiptFlowMessage = "Failed to attach receipt. Please try again."
             }
         }
     }
@@ -224,9 +309,21 @@ fun ExpensesScreen(
         ExpenseEditorDialog(
             draft = draft,
             categories = allCategories.filter { it != "All" },
-            onAttachReceipt = { receiptPicker.launch("image/*") },
+            isAttachingReceipt = isAttachingReceipt,
+            onDraftChange = {
+                editing = it
+                if (!isAttachingReceipt) {
+                    receiptFlowMessage = null
+                }
+            },
+            onAttachReceipt = { showAttachChoiceDialog = true },
+            receiptFlowMessage = receiptFlowMessage,
             onDismiss = { editing = null },
             onSave = { updated ->
+                if (isAttachingReceipt) {
+                    receiptFlowMessage = "Please wait, receipt is still processing."
+                    return@ExpenseEditorDialog
+                }
                 val amountText = updated.amount.trim()
                 if (amountText.isNotBlank()) {
                     onSaveExpense(
@@ -245,6 +342,28 @@ fun ExpensesScreen(
                     editing = null
                 }
             }
+        )
+    }
+
+    if (showAttachChoiceDialog) {
+        AttachReceiptChoiceDialog(
+            onCamera = {
+                showAttachChoiceDialog = false
+                val tempCaptureFile = createTempReceiptCaptureFile(context)
+                val tempCaptureUri = FileProvider.getUriForFile(
+                    context,
+                    "${context.packageName}.fileprovider",
+                    tempCaptureFile
+                )
+                pendingCameraCapturePath = tempCaptureFile.absolutePath
+                pendingCameraCaptureUri = tempCaptureUri
+                receiptCameraLauncher.launch(tempCaptureUri)
+            },
+            onGallery = {
+                showAttachChoiceDialog = false
+                receiptPicker.launch("image/*")
+            },
+            onCancel = { showAttachChoiceDialog = false }
         )
     }
 
@@ -326,15 +445,14 @@ private fun ExpenseCard(expense: FinanceRecord, onEdit: () -> Unit, onDelete: ()
 private fun ExpenseEditorDialog(
     draft: ExpenseDraft,
     categories: List<String>,
+    isAttachingReceipt: Boolean,
+    onDraftChange: (ExpenseDraft) -> Unit,
     onAttachReceipt: () -> Unit,
+    receiptFlowMessage: String?,
     onDismiss: () -> Unit,
     onSave: (ExpenseDraft) -> Unit
 ) {
-    var amount by remember(draft) { mutableStateOf(draft.amount) }
-    var title by remember(draft) { mutableStateOf(draft.title) }
-    var category by remember(draft) { mutableStateOf(draft.category) }
-    var paymentMethod by remember(draft) { mutableStateOf(draft.paymentMethod) }
-    var errorText by remember(draft) { mutableStateOf<String?>(null) }
+    var errorText by remember(draft.id) { mutableStateOf<String?>(null) }
 
     Dialog(onDismissRequest = onDismiss) {
         Card(
@@ -344,9 +462,9 @@ private fun ExpenseEditorDialog(
             Column(modifier = Modifier.padding(22.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 Text(if (draft.id == 0L) "Add Expense" else "Edit Expense", style = MaterialTheme.typography.headlineMedium)
                 OutlinedTextField(
-                    value = amount,
+                    value = draft.amount,
                     onValueChange = {
-                        amount = it.filter { ch -> ch.isDigit() || ch == '.' }
+                        onDraftChange(draft.copy(amount = it.filter { ch -> ch.isDigit() || ch == '.' }))
                         errorText = null
                     },
                     label = { Text("Amount") },
@@ -354,13 +472,35 @@ private fun ExpenseEditorDialog(
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth()
                 )
-                OutlinedTextField(value = title, onValueChange = { title = it }, label = { Text("Title") }, modifier = Modifier.fillMaxWidth())
-                OutlinedTextField(value = category, onValueChange = { category = it }, label = { Text("Category") }, modifier = Modifier.fillMaxWidth())
+                OutlinedTextField(
+                    value = draft.title,
+                    onValueChange = {
+                        onDraftChange(draft.copy(title = it))
+                        errorText = null
+                    },
+                    label = { Text("Title") },
+                    modifier = Modifier.fillMaxWidth()
+                )
+                OutlinedTextField(
+                    value = draft.category,
+                    onValueChange = {
+                        onDraftChange(draft.copy(category = it))
+                        errorText = null
+                    },
+                    label = { Text("Category") },
+                    modifier = Modifier.fillMaxWidth()
+                )
 
                 Text("Payment", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    SelectionPill("Cash", paymentMethod == PaymentMethod.Cash) { paymentMethod = PaymentMethod.Cash }
-                    SelectionPill("Card", paymentMethod == PaymentMethod.Card) { paymentMethod = PaymentMethod.Card }
+                    SelectionPill("Cash", draft.paymentMethod == PaymentMethod.Cash) {
+                        onDraftChange(draft.copy(paymentMethod = PaymentMethod.Cash))
+                        errorText = null
+                    }
+                    SelectionPill("Card", draft.paymentMethod == PaymentMethod.Card) {
+                        onDraftChange(draft.copy(paymentMethod = PaymentMethod.Card))
+                        errorText = null
+                    }
                 }
 
                 Text("Suggested Categories", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
@@ -368,8 +508,11 @@ private fun ExpenseEditorDialog(
                     items(categories) { suggestion ->
                         SelectionPill(
                             label = suggestion,
-                            selected = category.equals(suggestion, ignoreCase = true),
-                            onClick = { category = suggestion }
+                            selected = draft.category.equals(suggestion, ignoreCase = true),
+                            onClick = {
+                                onDraftChange(draft.copy(category = suggestion))
+                                errorText = null
+                            }
                         )
                     }
                 }
@@ -387,8 +530,19 @@ private fun ExpenseEditorDialog(
                             style = MaterialTheme.typography.bodyMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
-                        Button(onClick = onAttachReceipt) {
-                            Text(if (draft.receiptPhotoPath == null) "Attach Receipt" else "Replace Receipt")
+                        Button(onClick = onAttachReceipt, enabled = !isAttachingReceipt) {
+                            Text(
+                                if (isAttachingReceipt) "Processing..."
+                                else if (draft.receiptPhotoPath == null) "Attach Receipt"
+                                else "Replace Receipt"
+                            )
+                        }
+                        receiptFlowMessage?.let {
+                            Text(
+                                text = it,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
                         }
                     }
                 }
@@ -400,19 +554,13 @@ private fun ExpenseEditorDialog(
                     TextButton(onClick = onDismiss, modifier = Modifier.weight(1f)) { Text("Cancel") }
                     Button(
                         onClick = {
-                            if (amount.isBlank()) {
+                            if (draft.amount.isBlank()) {
                                 errorText = "Amount is required."
                             } else {
-                                onSave(
-                                    draft.copy(
-                                        amount = amount,
-                                        title = title,
-                                        category = category,
-                                        paymentMethod = paymentMethod
-                                    )
-                                )
+                                onSave(draft)
                             }
                         },
+                        enabled = !isAttachingReceipt,
                         modifier = Modifier.weight(1f)
                     ) {
                         Text("Save")
@@ -421,6 +569,34 @@ private fun ExpenseEditorDialog(
             }
         }
     }
+}
+
+@Composable
+private fun AttachReceiptChoiceDialog(
+    onCamera: () -> Unit,
+    onGallery: () -> Unit,
+    onCancel: () -> Unit
+) {
+    AlertDialog(
+        onDismissRequest = onCancel,
+        title = { Text("Attach Receipt", fontWeight = FontWeight.Bold) },
+        text = { Text("Choose receipt source.") },
+        confirmButton = {
+            Button(onClick = onCamera) {
+                Text("Camera")
+            }
+        },
+        dismissButton = {
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                TextButton(onClick = onGallery) {
+                    Text("Gallery")
+                }
+                TextButton(onClick = onCancel) {
+                    Text("Cancel")
+                }
+            }
+        }
+    )
 }
 
 @Composable
