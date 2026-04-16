@@ -6,6 +6,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -20,6 +21,7 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.Divider
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
@@ -72,6 +74,7 @@ fun RecordsScreen(
     var selectedKind by remember { mutableStateOf<RecordKind?>(null) }
     var editingRecord by remember { mutableStateOf<RecordDraft?>(null) }
     var deleteCandidate by remember { mutableStateOf<FinanceRecord?>(null) }
+    var detailRecord by remember { mutableStateOf<FinanceRecord?>(null) }
 
     val filteredRecords = records.filter { record ->
         val queryMatches = searchQuery.isBlank() || listOf(
@@ -198,6 +201,7 @@ fun RecordsScreen(
                 items(filteredRecords, key = { it.id }) { record ->
                     RecordCard(
                         record = record,
+                        onClick = { detailRecord = record },
                         onEdit = {
                             editingRecord = RecordDraft(
                                 id = record.id,
@@ -241,6 +245,50 @@ fun RecordsScreen(
         )
     }
 
+    detailRecord?.let { record ->
+        RecordDetailDialog(
+            record = record,
+            onDismiss = { detailRecord = null },
+            onEdit = {
+                detailRecord = null
+                editingRecord = RecordDraft(
+                    id = record.id,
+                    amount = record.numericAmount().toString(),
+                    title = record.title,
+                    category = record.category,
+                    kind = record.kind,
+                    paymentMethod = record.paymentMethod ?: PaymentMethod.Cash
+                )
+            },
+            onDelete = {
+                detailRecord = null
+                deleteCandidate = record
+            }
+        )
+    }
+
+    detailRecord?.let { record ->
+        RecordDetailDialog(
+            record = record,
+            onDismiss = { detailRecord = null },
+            onEdit = {
+                detailRecord = null
+                editingRecord = RecordDraft(
+                    id = record.id,
+                    amount = record.numericAmount().toString(),
+                    title = record.title,
+                    category = record.category,
+                    kind = record.kind,
+                    paymentMethod = record.paymentMethod ?: PaymentMethod.Cash
+                )
+            },
+            onDelete = {
+                detailRecord = null
+                deleteCandidate = record
+            }
+        )
+    }
+
     deleteCandidate?.let { record ->
         AlertDialog(
             onDismissRequest = { deleteCandidate = null },
@@ -264,8 +312,9 @@ fun RecordsScreen(
 }
 
 @Composable
-private fun RecordCard(record: FinanceRecord, onEdit: () -> Unit, onDelete: () -> Unit) {
+private fun RecordCard(record: FinanceRecord, onClick: () -> Unit, onEdit: () -> Unit, onDelete: () -> Unit) {
     Card(
+        modifier = Modifier.clickable(onClick = onClick),
         shape = RoundedCornerShape(20.dp),
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerHigh)
     ) {
@@ -304,6 +353,89 @@ private fun RecordCard(record: FinanceRecord, onEdit: () -> Unit, onDelete: () -
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun RecordDetailDialog(
+    record: FinanceRecord,
+    onDismiss: () -> Unit,
+    onEdit: () -> Unit,
+    onDelete: () -> Unit
+) {
+    Dialog(onDismissRequest = onDismiss) {
+        Card(
+            shape = RoundedCornerShape(26.dp),
+            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
+        ) {
+            Column(
+                modifier = Modifier.padding(22.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Text(
+                    text = record.title,
+                    style = MaterialTheme.typography.headlineMedium,
+                    fontWeight = FontWeight.ExtraBold,
+                    color = MaterialTheme.colorScheme.primary
+                )
+                Text(
+                    text = record.amount,
+                    style = MaterialTheme.typography.displaySmall,
+                    fontWeight = FontWeight.ExtraBold,
+                    color = when (record.kind) {
+                        RecordKind.Expense, RecordKind.Payout -> MaterialTheme.colorScheme.error
+                        else -> MaterialTheme.colorScheme.primary
+                    }
+                )
+                Divider()
+                DetailRow("Type", record.kind.name)
+                DetailRow("Category", record.category.ifBlank { "—" })
+                DetailRow("Payment", record.paymentMethod?.name ?: "Manual")
+                DetailRow("Date", record.createdAt.format(RecordTimeFormatter))
+                DetailRow("Receipt", if (record.receiptPhotoPath != null) "Attached" else "None")
+                Divider()
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    TextButton(
+                        onClick = onDismiss,
+                        modifier = Modifier.weight(1f)
+                    ) { Text("Close") }
+                    TextButton(
+                        onClick = onEdit,
+                        modifier = Modifier.weight(1f)
+                    ) { Text("Edit") }
+                    Button(
+                        onClick = onDelete,
+                        modifier = Modifier.weight(1f),
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = MaterialTheme.colorScheme.errorContainer,
+                            contentColor = MaterialTheme.colorScheme.onErrorContainer
+                        )
+                    ) { Text("Delete") }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun DetailRow(label: String, value: String) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.SpaceBetween
+    ) {
+        Text(
+            text = label,
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+        Text(
+            text = value,
+            style = MaterialTheme.typography.bodyMedium,
+            fontWeight = FontWeight.SemiBold
+        )
     }
 }
 

@@ -57,8 +57,17 @@ private val CsvDateFormatter: DateTimeFormatter = DateTimeFormatter.ofPattern("y
 private data class YearlyMonthBreakdown(
     val monthLabel: String,
     val profit: Double,
-    val expenses: Double
+    val expenses: Double,
+    val income: Double
 )
+
+private data class DailyEntry(
+    val date: java.time.LocalDate,
+    val income: Double,
+    val expenses: Double
+) {
+    val net: Double get() = income - expenses
+}
 
 private data class ReportMetrics(
     val todayIncome: Double,
@@ -71,7 +80,8 @@ private data class ReportMetrics(
     val yearlyUnknownIncome: Double,
     val yearlyExpenses: Double,
     val yearlyPayouts: Double,
-    val yearlyMonthBreakdown: List<YearlyMonthBreakdown>
+    val yearlyMonthBreakdown: List<YearlyMonthBreakdown>,
+    val monthDailyBreakdown: List<DailyEntry>
 ) {
     val yearlyIncome: Double
         get() = yearlyCashIncome + yearlyCardIncome + yearlyUnknownIncome
@@ -102,6 +112,10 @@ private fun buildReportMetrics(
     val yearExpensesByMonth = DoubleArray(12)
     val yearPayoutsByMonth = DoubleArray(12)
 
+    // Per-day maps for current month's daily breakdown
+    val dailyIncomeMap = mutableMapOf<java.time.LocalDate, Double>()
+    val dailyExpenseMap = mutableMapOf<java.time.LocalDate, Double>()
+
     records.forEach { record ->
         val amount = record.numericAmount()
         val date = record.createdAt.toLocalDate()
@@ -117,11 +131,15 @@ private fun buildReportMetrics(
 
         if (ym == currentMonth) {
             when (record.kind) {
-                RecordKind.Sale, RecordKind.OtherIncome -> monthIncome += amount
+                RecordKind.Sale, RecordKind.OtherIncome -> {
+                    monthIncome += amount
+                    dailyIncomeMap[date] = (dailyIncomeMap[date] ?: 0.0) + amount
+                }
                 RecordKind.Expense -> {
                     monthExpenses += amount
                     val key = record.category.ifBlank { "Uncategorized" }
                     monthCategoryTotals[key] = (monthCategoryTotals[key] ?: 0.0) + amount
+                    dailyExpenseMap[date] = (dailyExpenseMap[date] ?: 0.0) + amount
                 }
                 RecordKind.Payout -> Unit
             }
@@ -160,7 +178,18 @@ private fun buildReportMetrics(
         YearlyMonthBreakdown(
             monthLabel = month.getDisplayName(TextStyle.FULL, Locale.getDefault()),
             profit = yearIncomeByMonth[i] - yearExpensesByMonth[i] - yearPayoutsByMonth[i],
-            expenses = yearExpensesByMonth[i]
+            expenses = yearExpensesByMonth[i],
+            income = yearIncomeByMonth[i]
+        )
+    }
+
+    // Build per-day list sorted descending for current month
+    val allDays = (dailyIncomeMap.keys + dailyExpenseMap.keys).toSortedSet(compareByDescending { it })
+    val monthDailyBreakdown = allDays.map { day ->
+        DailyEntry(
+            date = day,
+            income = dailyIncomeMap[day] ?: 0.0,
+            expenses = dailyExpenseMap[day] ?: 0.0
         )
     }
 
@@ -175,7 +204,8 @@ private fun buildReportMetrics(
         yearlyUnknownIncome = yearlyUnknownIncome,
         yearlyExpenses = yearlyExpenses,
         yearlyPayouts = yearlyPayouts,
-        yearlyMonthBreakdown = yearlyMonthBreakdown
+        yearlyMonthBreakdown = yearlyMonthBreakdown,
+        monthDailyBreakdown = monthDailyBreakdown
     )
 }
 
@@ -300,6 +330,14 @@ fun ReportsScreen(
                         metrics.topExpenseCategories.map { (category, total) -> category to total.asCurrency() }
                     }
                 )
+            }
+            if (metrics.monthDailyBreakdown.isNotEmpty()) {
+                item {
+                    MonthDailyBreakdownCard(
+                        month = currentMonth,
+                        entries = metrics.monthDailyBreakdown
+                    )
+                }
             }
             item {
                 ReportCard(
@@ -582,8 +620,13 @@ private fun YearlyReportDialog(
                                 ) {
                                     Text(month.monthLabel, fontWeight = FontWeight.SemiBold)
                                     Column(horizontalAlignment = androidx.compose.ui.Alignment.End) {
-                                        Text("Profit: ${month.profit.asCurrency()}", fontWeight = FontWeight.SemiBold)
+                                        Text("Income: ${month.income.asCurrency()}", fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.primary)
                                         Text("Expenses: ${month.expenses.asCurrency()}")
+                                        Text(
+                                            "Net: ${month.profit.asCurrency()}",
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = if (month.profit >= 0) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.error
+                                        )
                                     }
                                 }
                             }
@@ -630,6 +673,70 @@ private fun ReportCard(title: String, values: List<Pair<String, String>>) {
                 Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                     Text(label, style = MaterialTheme.typography.bodyLarge)
                     Text(value, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun MonthDailyBreakdownCard(
+    month: YearMonth,
+    entries: List<DailyEntry>
+) {
+    val DayFormatter = java.time.format.DateTimeFormatter.ofPattern("EEE d")
+    Card(
+        shape = RoundedCornerShape(20.dp),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerHigh)
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(18.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Text(
+                "This Month  \u2022  Day by Day",
+                style = MaterialTheme.typography.titleLarge,
+                color = MaterialTheme.colorScheme.primary,
+                fontWeight = FontWeight.Bold
+            )
+            // header row
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Text("Date", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Text("Income", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Text("Expenses", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Text("Net", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+            entries.forEach { entry ->
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Text(
+                        text = entry.date.format(DayFormatter),
+                        style = MaterialTheme.typography.bodyMedium,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                    Text(
+                        text = entry.income.asCurrency(),
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.primary
+                    )
+                    Text(
+                        text = entry.expenses.asCurrency(),
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.error
+                    )
+                    Text(
+                        text = entry.net.asCurrency(),
+                        style = MaterialTheme.typography.bodyMedium,
+                        fontWeight = FontWeight.SemiBold,
+                        color = if (entry.net >= 0) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.error
+                    )
                 }
             }
         }

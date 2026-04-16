@@ -15,8 +15,10 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.activity.compose.BackHandler
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
+import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import com.nimasapp.data.NimasRepository
 import com.nimasapp.data.local.NimasDatabase
@@ -69,6 +71,7 @@ fun NimasApp(windowSizeClass: WindowSizeClass) {
         NimasRepository(db.financeRecordDao(), db.restaurantSettingsDao())
     }
     var activeUser by remember { mutableStateOf<AdminManagedUser?>(null) }
+    var isAdminSession by remember { mutableStateOf(false) }
     val activeUserId = settingsSlotForUserId(activeUser?.id)
     var activeMonth by remember { mutableStateOf(YearMonth.now()) }
 
@@ -100,9 +103,28 @@ fun NimasApp(windowSizeClass: WindowSizeClass) {
 
     val goToLogin: () -> Unit = {
         activeUser = null
+        isAdminSession = false
         navController.navigate(LoginRoute) {
-            popUpTo(navController.graph.startDestinationId) { inclusive = true }
+            // popUpTo(0) clears the ENTIRE back stack regardless of what is on it,
+            // preventing any protected screen from appearing when back is pressed.
+            popUpTo(0) { inclusive = true }
             launchSingleTop = true
+        }
+    }
+
+    // Route-level session guard: if the user somehow reaches a protected route
+    // without a valid session (e.g. recomposition after lock/logout), immediately
+    // redirect to the login screen.
+    val currentBackStackEntry by navController.currentBackStackEntryAsState()
+    val currentRoute = currentBackStackEntry?.destination?.route
+    LaunchedEffect(currentRoute, activeUser, isAdminSession) {
+        val userOnlyRoutes = setOf(DashboardRoute, RecordsRoute, PendingCleanupRoute, ExpensesRoute)
+        val adminOnlyRoutes = setOf(AdminDashboardRoute)
+        val sharedProtectedRoutes = setOf(ReportsRoute, SettingsRoute)
+        when (currentRoute) {
+            in userOnlyRoutes -> if (activeUser == null) goToLogin()
+            in adminOnlyRoutes -> if (!isAdminSession) goToLogin()
+            in sharedProtectedRoutes -> if (activeUser == null && !isAdminSession) goToLogin()
         }
     }
 
@@ -126,6 +148,9 @@ fun NimasApp(windowSizeClass: WindowSizeClass) {
                         )
                     }
                     composable(LoginRoute) {
+                        // Consume Android back presses on the login screen so the user
+                        // can never navigate back to a protected screen from here.
+                        BackHandler { /* intentionally empty – lock screen must stay visible */ }
                         LoginScreen(
                             onUserLoginSuccess = { managedUser ->
                                 activeUser = managedUser
@@ -134,6 +159,7 @@ fun NimasApp(windowSizeClass: WindowSizeClass) {
                                 }
                             },
                             onAdminLoginSuccess = {
+                                isAdminSession = true
                                 navController.navigate(AdminDashboardRoute) {
                                     popUpTo(LoginRoute) { inclusive = true }
                                 }
